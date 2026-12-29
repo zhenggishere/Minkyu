@@ -4,8 +4,8 @@ Play custom Muse Dash songs on Android.
 
 ## Usage
 
-1. Install `Minkyu.apk` from [Releases](https://github.com/ashleyyyww/Minkyu/releases).
-2. Open Minkyu and choose your Muse Dash 6.9.0 APK.
+1. Install `Minkyu.apk` from [Releases](https://github.com/zhenggishere/Minkyu/releases/).
+2. Open Minkyu and choose your Muse Dash 6.9.0 and 6.10.0 APK.
 3. Install the prepared game and import your `.mdm` songs.
 4. Tap Play and select Custom Albums in Muse Dash.
 
@@ -24,8 +24,7 @@ Mod Settings is under Options in Muse Dash. It includes Info+, Scoreboard Charac
 - MDMC leaderboards show scores. Uploading scores isn't supported.
 - Use Pero login under Mod Settings > Account. Google and Facebook login aren't working.
 
-For bugs, DM me on Discord: minkyu._.
-
+For bugs, Comment me on my youtube channel: [Zhengishere](https://www.youtube.com/@Zhengisme)
 ## Screenshots
 
 ![](docs/screenshots/1.jpg)
@@ -51,6 +50,6 @@ See [build instructions](docs/build.md).
 - [SelectiveEffects](https://github.com/MDMods/SelectiveEffects)
 - [Cinema](https://github.com/MDMods/Cinema)
 - [MDMC](https://mdmc.moe): custom chart leaderboards
-- Original project: [https://github.com/ashleyyyww/Minkyu](https://github.com/ashleyyyww/Minkyu)
+- Original project: [Minkyu](https://github.com/ashleyyyww/Minkyu)
 
 Licensed under [GPL-3.0](LICENSE). Other credits and licenses are in [NOTICE](NOTICE).
