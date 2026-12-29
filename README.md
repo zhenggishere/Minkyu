@@ -49,7 +49,7 @@ See [build instructions](docs/build.md).
 - [bnfour/md-mods](https://github.com/bnfour/md-mods): Scoreboard Characters and Rank Preview
 - [SelectiveEffects](https://github.com/MDMods/SelectiveEffects)
 - [Cinema](https://github.com/MDMods/Cinema)
-- [MDMC](https://mdmc.moe): custom chart leaderboards
+- [MDMC](https://mdmc.moe) (`api.mdmc.moe/v3`, `cdn.mdmc.moe/charts`): custom chart browser, downloads, and leaderboards
 - Original project: [Minkyu](https://github.com/ashleyyyww/Minkyu)
 
 Licensed under [GPL-3.0](LICENSE). Other credits and licenses are in [NOTICE](NOTICE).
