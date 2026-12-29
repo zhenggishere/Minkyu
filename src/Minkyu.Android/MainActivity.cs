@@ -21,6 +21,20 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
     private string search = "", notice = "", operation = "";
     private ISharedPreferences Preferences => GetSharedPreferences("minkyu", FileCreationMode.Private)!;
 
+    private bool DiagnosticLoggingEnabled
+    {
+        get
+        {
+#if MINKYU_DEBUG_PATCH
+            const bool defaultValue = true;
+#else
+            const bool defaultValue = false;
+#endif
+            return Preferences.GetBoolean("diagnostics.logging", defaultValue);
+        }
+        set => Preferences.Edit()!.PutBoolean("diagnostics.logging", value)!.Apply();
+    }
+
     protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
@@ -29,6 +43,12 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
         setupStep = Preferences.GetInt("setup.step", 0);
         InitAppearance();
         Render();
+    }
+
+    protected override void OnDestroy()
+    {
+        CancelMdmcSearch();
+        base.OnDestroy();
     }
 
     private void Pick(int request, bool multiple)
@@ -231,6 +251,7 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
             var catalog = Uri.Parse($"content://{LibraryStore.Authority}/catalog")!;
             intent.PutExtra("minkyu.catalog", catalog.ToString());
             intent.PutExtra("minkyu.session", session);
+            intent.PutExtra("minkyu.diag_log", DiagnosticLoggingEnabled ? "1" : "0");
             var clip = ClipData.NewRawUri("Minkyu library", catalog)!;
             foreach (var item in items)
                 clip.AddItem(new ClipData.Item(Uri.Parse($"content://{LibraryStore.Authority}/chart/{item.Id}")));
@@ -264,6 +285,8 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
             return "Couldn't read that file. Pick it again.";
         if (error is OutOfMemoryException)
             return "There isn't enough free memory. Close other apps and try again.";
+        if (operation.StartsWith("Downloading", StringComparison.Ordinal))
+            return "Couldn't download chart: " + message;
         if (operation.StartsWith("Importing", StringComparison.Ordinal))
             return message.StartsWith("Imported ", StringComparison.Ordinal) ? "Some songs couldn't be added. The rest are in your library." : "This song file won't open. Try another .mdm file.";
         if (operation.StartsWith("Copying", StringComparison.Ordinal))
@@ -279,7 +302,7 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
         if (message.Contains("oversized", StringComparison.OrdinalIgnoreCase) || message.Contains("size limit", StringComparison.OrdinalIgnoreCase) || message.Contains("signer", StringComparison.OrdinalIgnoreCase))
             return "This APK is too large to prepare. Try another copy.";
         if (message.Contains("supported", StringComparison.OrdinalIgnoreCase) || message.Contains("ARM64", StringComparison.Ordinal))
-            return "This game file isn't supported yet. Try Muse Dash version 6.9.0.";
+            return "This game file isn't supported. Choose a standalone ARM64 Muse Dash APK.";
         return "Couldn't prepare the game. Try again.";
     }
 }

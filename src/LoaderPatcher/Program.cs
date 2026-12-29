@@ -75,9 +75,16 @@ if (args.Length == 4 && args[0] == "--fix-android-first-run")
         throw new InvalidDataException("First-run fix already present");
     var host = new TypeDefinition("Minkyu.LoaderFixes", "BootstrapEntrypoint", Mono.Cecil.TypeAttributes.NotPublic | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed, module.TypeSystem.Object);
     module.Types.Add(host);
-    var install = new MethodDefinition("Install", source.Attributes, module.TypeSystem.Void);
+    var bindingsReadyField = new FieldDefinition("BindingsReady", Mono.Cecil.FieldAttributes.Public | Mono.Cecil.FieldAttributes.Static, module.TypeSystem.Boolean);
+    host.Fields.Add(bindingsReadyField);
+    var install = new MethodDefinition("Install", source.Attributes, module.ImportReference(source.ReturnType));
     install.Parameters.Add(new ParameterDefinition("payload", Mono.Cecil.ParameterAttributes.None, module.TypeSystem.String));
+    foreach (var v in source.Body.Variables)
+        install.Body.Variables.Add(new VariableDefinition(module.ImportReference(v.VariableType)));
+    install.Body.InitLocals = source.Body.InitLocals;
+    install.Body.MaxStackSize = source.Body.MaxStackSize;
     host.Methods.Add(install);
+    var copiedMap = new Dictionary<Instruction, Instruction>();
     foreach (var instruction in source.Body.Instructions)
     {
         var copy = Instruction.Create(OpCodes.Nop);
@@ -86,16 +93,45 @@ if (args.Length == 4 && args[0] == "--fix-android-first-run")
         {
             MethodReference method => module.ImportReference(method),
             TypeReference type => module.ImportReference(type),
+            FieldReference field => module.ImportReference(field),
+            ParameterDefinition p => install.Parameters[p.Index],
+            VariableDefinition v => install.Body.Variables[v.Index],
             _ => instruction.Operand
         };
+        copiedMap[instruction] = copy;
         install.Body.Instructions.Add(copy);
+    }
+    foreach (var instruction in install.Body.Instructions)
+    {
+        if (instruction.Operand is Instruction target)
+            instruction.Operand = copiedMap[target];
+        else if (instruction.Operand is Instruction[] targets)
+            instruction.Operand = targets.Select(t => copiedMap[t]).ToArray();
     }
 
     var initialized = initialize.Body.Instructions.Single(i => i.Operand is MethodReference m && m.DeclaringType.FullName == "MelonLoader.Utils.APKAssetManager" && m.Name == "Initialize");
     var il = initialize.Body.GetILProcessor();
     var payload = Instruction.Create(OpCodes.Ldstr, Convert.ToBase64String(File.ReadAllBytes(args[2])));
+    var callInstall = Instruction.Create(OpCodes.Call, install);
+    var storeReady = Instruction.Create(OpCodes.Stsfld, bindingsReadyField);
     il.InsertAfter(initialized, payload);
-    il.InsertAfter(payload, Instruction.Create(OpCodes.Call, install));
+    il.InsertAfter(payload, callInstall);
+    il.InsertAfter(callInstall, storeReady);
+
+    // Smart bindings bypass: skip Il2CppAssemblyGenerator.Run() when bundled bindings are already installed,
+    // otherwise fall through to the real offline generator for new/future Muse Dash builds.
+    var genRun = module.GetType("MelonLoader.InternalUtils.Il2CppAssemblyGenerator").Methods.Single(m => m.Name == "Run");
+    var genIl = genRun.Body.GetILProcessor();
+    var firstOrig = genRun.Body.Instructions[0];
+    var loadReady = Instruction.Create(OpCodes.Ldsfld, bindingsReadyField);
+    var brFalse = Instruction.Create(OpCodes.Brfalse, firstOrig);
+    var retTrueVal = Instruction.Create(OpCodes.Ldc_I4_1);
+    var retTrue = Instruction.Create(OpCodes.Ret);
+    genIl.InsertBefore(firstOrig, loadReady);
+    genIl.InsertBefore(firstOrig, brFalse);
+    genIl.InsertBefore(firstOrig, retTrueVal);
+    genIl.InsertBefore(firstOrig, retTrue);
+
     // Interop installation must wait until the bundled wrappers and dependencies exist.
     var deferred = new List<MethodReference>();
     foreach (var instruction in initialize.Body.Instructions)
@@ -119,12 +155,12 @@ if (args.Length == 4 && args[0] == "--fix-android-first-run")
     foreach (var i in start.Body.Instructions)
         if (i.Operand == beforeMods)
             i.Operand = calls[0];
-    foreach (var method in new[] { initialize, start })
+    foreach (var method in new[] { initialize, start, genRun })
         foreach (var i in method.Body.Instructions)
             i.OpCode = ExpandShortBranch(i.OpCode);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args[3]))!);
     loader.Write(args[3]);
-    Console.WriteLine("ANDROID_FIRST_RUN_FIXED copy-bundled-dependencies=true defer-interop-until-generated=true");
+    Console.WriteLine("ANDROID_FIRST_RUN_FIXED smart-bindings=true defer-interop-until-generated=true");
     return 0;
 }
 

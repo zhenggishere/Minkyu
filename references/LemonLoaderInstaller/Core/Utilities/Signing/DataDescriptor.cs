@@ -8,37 +8,37 @@ namespace MelonLoader.Installer.Core.Utilities.Signing
 {
     public class DataDescriptor
     {
-        public static readonly int SIGNATURE = 0x08074b50;
+        public static readonly uint SIGNATURE = 0x08074b50;
 
-        public int CRC32
+        public uint CRC32
         {
             get; set;
         }
-        public int CompressedSize
+        public uint CompressedSize
         {
             get; set;
         }
-        public int UncompressedSize
+        public uint UncompressedSize
         {
             get; set;
         }
 
         public DataDescriptor(FileMemory memory)
         {
-            int signature = memory.ReadInt();
+            uint signature = memory.ReadUInt();
             if (signature != SIGNATURE)
                 throw new Exception("Invalid DataDescriptor signature " + signature.ToString("X4"));
-            CRC32 = memory.ReadInt();
-            CompressedSize = memory.ReadInt();
-            UncompressedSize = memory.ReadInt();
+            CRC32 = memory.ReadUInt();
+            CompressedSize = memory.ReadUInt();
+            UncompressedSize = memory.ReadUInt();
         }
 
         public void Write(FileMemory memory)
         {
-            memory.WriteInt(SIGNATURE);
-            memory.WriteInt(CRC32);
-            memory.WriteInt(CompressedSize);
-            memory.WriteInt(UncompressedSize);
+            memory.WriteUInt(SIGNATURE);
+            memory.WriteUInt(CRC32);
+            memory.WriteUInt(CompressedSize);
+            memory.WriteUInt(UncompressedSize);
         }
 
     }

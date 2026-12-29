@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -9,62 +10,80 @@ namespace MelonLoader.Installer.Core.Utilities.Signing
     public class EndOfCentralDirectory
     {
 
-        public static readonly int SIGNATURE = 0x06054b50;
-        public short NumberOfDisk
+        public static readonly uint SIGNATURE = 0x06054b50;
+        public ushort NumberOfDisk
         {
             get; set;
         }
-        public short CDStartDisk
+        public ushort CDStartDisk
         {
             get; set;
         }
-        public short NumberOfCDsOnDisk
+        public ushort NumberOfCDsOnDisk
         {
             get; set;
         }
-        public short NumberOfCDs
+        public ushort NumberOfCDs
         {
             get; set;
         }
-        public int SizeOfCD
+        public uint SizeOfCD
         {
             get; set;
         }
-        public int OffsetOfCD
+        public uint OffsetOfCD
         {
             get; set;
         }
-        public string Comment
+        public byte[] Comment
         {
             get; set;
         }
 
         public EndOfCentralDirectory(FileMemory memory)
         {
-            int signature = memory.ReadInt();
+            uint signature = memory.ReadUInt();
             if (signature != SIGNATURE)
                 throw new Exception("Invalid EndOfCentralDirectory signature " + signature.ToString("X4"));
-            NumberOfDisk = memory.ReadShort();
-            CDStartDisk = memory.ReadShort();
-            NumberOfCDsOnDisk = memory.ReadShort();
-            NumberOfCDs = memory.ReadShort();
-            SizeOfCD = memory.ReadInt();
-            OffsetOfCD = memory.ReadInt();
-            var commentLength = memory.ReadShort();
-            Comment = memory.ReadString(commentLength);
+            NumberOfDisk = memory.ReadUShort();
+            CDStartDisk = memory.ReadUShort();
+            NumberOfCDsOnDisk = memory.ReadUShort();
+            NumberOfCDs = memory.ReadUShort();
+            SizeOfCD = memory.ReadUInt();
+            OffsetOfCD = memory.ReadUInt();
+            var commentLength = memory.ReadUShort();
+            Comment = memory.ReadBytes(commentLength);
+        }
+
+        public static long FindPosition(FileMemory memory)
+        {
+            long fileLength = memory.Length();
+            int tailLength = (int)Math.Min(65557, fileLength);
+            long tailStart = fileLength - tailLength;
+            memory.Position = tailStart;
+            byte[] tail = memory.ReadBytes(tailLength);
+            for (int i = tail.Length - 22; i >= 0; i--)
+            {
+                if (BitConverter.ToUInt32(tail, i) == SIGNATURE &&
+                    i + 22 + BitConverter.ToUInt16(tail, i + 20) == tail.Length)
+                {
+                    return tailStart + i;
+                }
+            }
+            throw new InvalidDataException("ZIP End of Central Directory not found.");
         }
 
         public void Write(FileMemory memory)
         {
-            memory.WriteInt(SIGNATURE);
-            memory.WriteShort(NumberOfDisk);
-            memory.WriteShort(CDStartDisk);
-            memory.WriteShort(NumberOfCDsOnDisk);
-            memory.WriteShort(NumberOfCDs);
-            memory.WriteInt(SizeOfCD);
-            memory.WriteInt(OffsetOfCD);
-            memory.WriteShort((short)FileMemory.StringLength(Comment));
-            memory.WriteString(Comment);
+            memory.WriteUInt(SIGNATURE);
+            memory.WriteUShort(NumberOfDisk);
+            memory.WriteUShort(CDStartDisk);
+            memory.WriteUShort(NumberOfCDsOnDisk);
+            memory.WriteUShort(NumberOfCDs);
+            memory.WriteUInt(SizeOfCD);
+            memory.WriteUInt(OffsetOfCD);
+            memory.WriteUShort((ushort)Comment.Length);
+            memory.WriteBytes(Comment);
         }
 
     }

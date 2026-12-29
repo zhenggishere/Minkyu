@@ -17,67 +17,102 @@ internal sealed class NativeVideo
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DoubleSetter(IntPtr self, double value);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] [return: MarshalAs(UnmanagedType.I1)] private delegate bool BoolGetter(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate double DoubleGetter(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate long LongGetter(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate uint UIntGetter(IntPtr self);
-    private static readonly Dictionary<string, Delegate> calls = new();
+
+    private static AddComponent addComponentCall;
+    private static BoolSetter setPlayOnAwake, setSkipOnDrop;
+    private static IntSetter setRenderMode, setAudioOutputMode, setAspectRatio;
+    private static PointerSetter setTargetCamera, setUrl;
+    private static FloatSetter setTargetCameraAlpha, setPlaybackSpeed;
+    private static BoolGetter getIsPrepared, getIsPlaying, getCanSetTime, getCanSetPlaybackSpeed;
+    private static UIntGetter getWidth, getHeight;
+    private static PointerGetter getTexture;
+    private static DoubleGetter getTime, getLength;
+    private static DoubleSetter setTime;
+    private static LongGetter getFrame;
+    private static ActionCall prepareCall, playCall, pauseCall, stopCall;
+    private static bool optionalResolved;
+
     private readonly Component component;
     private IntPtr Pointer => component.Pointer;
 
-    private static T Resolve<T>(string method) where T : Delegate
+    private static T TryResolve<T>(string method) where T : Delegate
     {
-        if (calls.TryGetValue(method, out var cached)) return (T)cached;
         var pointer = IL2CPP.il2cpp_resolve_icall("UnityEngine.Video.VideoPlayer::" + method);
-        if (pointer == IntPtr.Zero) throw new MissingMethodException("Unity video call unavailable: " + method);
-        var call = Marshal.GetDelegateForFunctionPointer<T>(pointer);
-        calls.Add(method, call);
+        return pointer == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(pointer);
+    }
+
+    private static T Resolve<T>(ref T slot, string method) where T : Delegate
+    {
+        if (slot != null) return slot;
+        var call = TryResolve<T>(method);
+        if (call == null) throw new MissingMethodException("Unity video call unavailable: " + method);
+        slot = call;
         return call;
+    }
+
+    private static void EnsureOptionalResolved()
+    {
+        if (optionalResolved) return;
+        getLength = TryResolve<DoubleGetter>("get_length()");
+        getFrame = TryResolve<LongGetter>("get_frame()");
+        optionalResolved = true;
     }
 
     internal NativeVideo(GameObject owner)
     {
-        var add = IL2CPP.il2cpp_resolve_icall("UnityEngine.GameObject::AddComponentInternal(System.String)");
-        if (add == IntPtr.Zero) throw new MissingMethodException("Unity native component creation unavailable");
-        var pointer = Marshal.GetDelegateForFunctionPointer<AddComponent>(add)(owner.Pointer, IL2CPP.ManagedStringToIl2Cpp("VideoPlayer"));
+        if (addComponentCall == null)
+        {
+            var add = IL2CPP.il2cpp_resolve_icall("UnityEngine.GameObject::AddComponentInternal(System.String)");
+            if (add == IntPtr.Zero) throw new MissingMethodException("Unity native component creation unavailable");
+            addComponentCall = Marshal.GetDelegateForFunctionPointer<AddComponent>(add);
+        }
+        var pointer = addComponentCall(owner.Pointer, IL2CPP.ManagedStringToIl2Cpp("VideoPlayer"));
         if (pointer == IntPtr.Zero) throw new InvalidOperationException("Unity video component unavailable");
         component = new Component(pointer);
+        EnsureOptionalResolved();
     }
 
     internal void Configure(string file, Camera camera, float opacity)
     {
-        Resolve<BoolSetter>("set_playOnAwake(System.Boolean)")(Pointer, false);
-        Resolve<IntSetter>("set_renderMode(UnityEngine.Video.VideoRenderMode)")(Pointer, (int)UnityEngine.Video.VideoRenderMode.APIOnly);
-        Resolve<PointerSetter>("set_targetCamera(UnityEngine.Camera)")(Pointer, camera.Pointer);
-        Resolve<FloatSetter>("set_targetCameraAlpha(System.Single)")(Pointer, opacity);
-        Resolve<IntSetter>("set_audioOutputMode(UnityEngine.Video.VideoAudioOutputMode)")(Pointer, (int)UnityEngine.Video.VideoAudioOutputMode.None);
-        Resolve<IntSetter>("set_aspectRatio(UnityEngine.Video.VideoAspectRatio)")(Pointer, (int)UnityEngine.Video.VideoAspectRatio.FitOutside);
-        Resolve<BoolSetter>("set_skipOnDrop(System.Boolean)")(Pointer, true);
-        Resolve<PointerSetter>("set_url(System.String)")(Pointer, IL2CPP.ManagedStringToIl2Cpp(file));
+        Resolve(ref setPlayOnAwake, "set_playOnAwake(System.Boolean)")(Pointer, false);
+        Resolve(ref setRenderMode, "set_renderMode(UnityEngine.Video.VideoRenderMode)")(Pointer, (int)UnityEngine.Video.VideoRenderMode.APIOnly);
+        Resolve(ref setTargetCamera, "set_targetCamera(UnityEngine.Camera)")(Pointer, camera.Pointer);
+        Resolve(ref setTargetCameraAlpha, "set_targetCameraAlpha(System.Single)")(Pointer, opacity);
+        Resolve(ref setAudioOutputMode, "set_audioOutputMode(UnityEngine.Video.VideoAudioOutputMode)")(Pointer, (int)UnityEngine.Video.VideoAudioOutputMode.None);
+        Resolve(ref setAspectRatio, "set_aspectRatio(UnityEngine.Video.VideoAspectRatio)")(Pointer, (int)UnityEngine.Video.VideoAspectRatio.FitOutside);
+        Resolve(ref setSkipOnDrop, "set_skipOnDrop(System.Boolean)")(Pointer, true);
+        Resolve(ref setUrl, "set_url(System.String)")(Pointer, IL2CPP.ManagedStringToIl2Cpp(file));
     }
 
-    internal bool isPrepared => Resolve<BoolGetter>("get_isPrepared()")(Pointer);
-    internal bool isPlaying => Resolve<BoolGetter>("get_isPlaying()")(Pointer);
-    internal bool canSetTime => Resolve<BoolGetter>("get_canSetTime()")(Pointer);
-    internal bool canSetPlaybackSpeed => Resolve<BoolGetter>("get_canSetPlaybackSpeed()")(Pointer);
-    internal uint width => Resolve<UIntGetter>("get_width()")(Pointer);
-    internal uint height => Resolve<UIntGetter>("get_height()")(Pointer);
+    internal bool isPrepared => Resolve(ref getIsPrepared, "get_isPrepared()")(Pointer);
+    internal bool isPlaying => Resolve(ref getIsPlaying, "get_isPlaying()")(Pointer);
+    internal bool canSetTime => Resolve(ref getCanSetTime, "get_canSetTime()")(Pointer);
+    internal bool canSetPlaybackSpeed => Resolve(ref getCanSetPlaybackSpeed, "get_canSetPlaybackSpeed()")(Pointer);
+    internal uint width => Resolve(ref getWidth, "get_width()")(Pointer);
+    internal uint height => Resolve(ref getHeight, "get_height()")(Pointer);
     internal Texture Texture
     {
         get
         {
-            var pointer = Resolve<PointerGetter>("get_texture()")(Pointer);
+            var pointer = Resolve(ref getTexture, "get_texture()")(Pointer);
             return pointer == IntPtr.Zero ? null : new Texture(pointer);
         }
     }
     internal double time
     {
-        get => Resolve<DoubleGetter>("get_time()")(Pointer);
-        set => Resolve<DoubleSetter>("set_time(System.Double)")(Pointer, value);
+        get => Resolve(ref getTime, "get_time()")(Pointer);
+        set => Resolve(ref setTime, "set_time(System.Double)")(Pointer, value);
     }
-    internal float playbackSpeed { set => Resolve<FloatSetter>("set_playbackSpeed(System.Single)")(Pointer, value); }
-    internal void Prepare() => Resolve<ActionCall>("Prepare()")(Pointer);
-    internal void Play() => Resolve<ActionCall>("Play()")(Pointer);
-    internal void Pause() => Resolve<ActionCall>("Pause()")(Pointer);
+    internal double length => getLength != null ? getLength(Pointer) : double.PositiveInfinity;
+    internal long frame => getFrame != null ? getFrame(Pointer) : -1;
+    internal float playbackSpeed { set => Resolve(ref setPlaybackSpeed, "set_playbackSpeed(System.Single)")(Pointer, value); }
+    internal void Prepare() => Resolve(ref prepareCall, "Prepare()")(Pointer);
+    internal void Play() => Resolve(ref playCall, "Play()")(Pointer);
+    internal void Pause() => Resolve(ref pauseCall, "Pause()")(Pointer);
     internal void Stop()
     {
-        if (component != null) Resolve<ActionCall>("Stop()")(Pointer);
+        if (component != null) Resolve(ref stopCall, "Stop()")(Pointer);
     }
 }

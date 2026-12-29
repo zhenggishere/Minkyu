@@ -41,9 +41,12 @@ internal static class PeroAccount
         if (code != null) code.text = "Verification code";
         Label(login.m_BtnSendCode, "Send code");
         Label(login.m_BtnPeroLogin, "Sign in / Register");
-        foreach (var button in new[] { login.m_BtnXdLogin, login.m_BtnGoogleLogin, login.m_BtnAppleLogin,
-                     login.m_BtnFacebookLogin, login.m_BtnTapLogin, login.m_BtnWxLogin, login.m_BtnQqLogin })
-            if (button != null) button.gameObject.SetActive(false);
+        foreach (var name in new[] { "m_BtnXdLogin", "m_BtnGoogleLogin", "m_BtnAppleLogin",
+                     "m_BtnFacebookLogin", "m_BtnTapLogin", "m_BtnWxLogin", "m_BtnQqLogin" })
+        {
+            if (typeof(PopupPeroLoginV2).GetProperty(name)?.GetValue(login) is Button button && button != null)
+                button.gameObject.SetActive(false);
+        }
     }
 
     private static void Label(Button button, string value)

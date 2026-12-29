@@ -16,12 +16,73 @@ internal static class MinkyuLibraryBridge
     internal const int MaxCatalogBytes = 1024 * 1024;
     internal const int MaxAlbums = 256;
     internal const long MaxExpansionBytes = 4L * 1024 * 1024 * 1024;
-    private const string ExpansionName = "main.637.com.prpr.musedash.obb";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    private sealed class ChartReceipt
+    {
+        public long Length { get; set; }
+        public long Mtime { get; set; }
+        public string EdgeHash { get; set; } = "";
+    }
+
+    private static string InternalReceiptPath;
+
+    private static int GetVersionCode(AndroidJavaObject activity)
+    {
+        // Fast path: reuse the verified OBB filename already checked by FirstRunBootstrap in this process.
+        if (AppContext.GetData(Minkyu.Shared.LaunchFileVerification.ReceiptKey) is object[] receipt
+            && receipt.Length >= 1 && receipt[0] is string obbPath)
+        {
+            var fileName = Path.GetFileName(obbPath);
+            if (fileName.StartsWith("main.", StringComparison.Ordinal) && fileName.EndsWith(".com.prpr.musedash.obb", StringComparison.Ordinal))
+            {
+                var codeText = fileName.Substring(5, fileName.Length - 5 - ".com.prpr.musedash.obb".Length);
+                if (int.TryParse(codeText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+                    return parsed;
+            }
+        }
+        try
+        {
+            using var objects = new JavaScope();
+            var pm = objects.Own(activity.Call<AndroidJavaObject>("getPackageManager"));
+            var pkgName = activity.Call<string>("getPackageName");
+            var flags = new Il2CppSystem.Int32 { m_value = 0 }.BoxIl2CppObject();
+            var info = objects.Own(pm.Call<AndroidJavaObject>("getPackageInfo", (Il2CppSystem.String)pkgName, flags));
+            var fieldId = AndroidJNI.GetFieldID(info.GetRawClass(), "versionCode", "I");
+            if (fieldId != IntPtr.Zero)
+            {
+                var code = AndroidJNI.GetIntField(info.GetRawObject(), fieldId);
+                if (code > 0) return code;
+            }
+        }
+        catch { }
+        return 637;
+    }
+
+    private static string ResolveReceiptPath(AndroidJavaObject activity, string fallbackRoot)
+    {
+        try
+        {
+            if (activity != null)
+            {
+                using var scope = new JavaScope();
+                var filesDir = scope.Own(activity.Call<AndroidJavaObject>("getFilesDir"));
+                var dir = filesDir?.Call<string>("getAbsolutePath");
+                if (!string.IsNullOrEmpty(dir))
+                    return Path.Combine(dir, "minkyu-chart-receipts.json");
+            }
+        }
+        catch { }
+        return Path.Combine(fallbackRoot, "verified-receipts.json");
+    }
+
     internal sealed record Catalog(string Session, IReadOnlyList<Entry> Albums);
     internal sealed record Entry(string Id, string Name, string Uri);
-    internal static IReadOnlyList<string> Load(string customAlbumsRoot)
+    internal static IReadOnlyList<string> Load(string customAlbumsRoot) => Load(customAlbumsRoot, out _);
+
+    internal static IReadOnlyList<string> Load(string customAlbumsRoot, out Dictionary<string, string> verifiedIds)
     {
+        verifiedIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var root = Path.Combine(customAlbumsRoot, "MinkyuLibrary");
         try
         {
@@ -30,13 +91,18 @@ internal static class MinkyuLibraryBridge
             var activity = objects.Own(player.GetStatic<AndroidJavaObject>("currentActivity"));
             if (activity == null)
                 throw new InvalidOperationException("Unity activity is unavailable.");
+            InternalReceiptPath = ResolveReceiptPath(activity, root);
             var intent = objects.Own(activity.Call<AndroidJavaObject>("getIntent"));
             if (intent == null)
-                return ReadPersistedPaths(root);
+                return ReadPersistedPaths(root, verifiedIds);
+            var diagFlag = intent.Call<string>("getStringExtra", (Il2CppSystem.String)"minkyu.diag_log");
+            Mod.DiagnosticLogging = string.Equals(diagFlag, "1", StringComparison.Ordinal);
+            if (Mod.DiagnosticLogging)
+                Mod.Log.Msg("MK_DIAGNOSTIC_LOGGING_ENABLED source=manager");
             var expansion = intent.Call<string>("getStringExtra", (Il2CppSystem.String)"minkyu.expansion");
             var catalog = intent.Call<string>("getStringExtra", (Il2CppSystem.String)"minkyu.catalog");
             if (string.IsNullOrEmpty(expansion) && string.IsNullOrEmpty(catalog))
-                return ReadPersistedPaths(root);
+                return ReadPersistedPaths(root, verifiedIds);
             var resolver = objects.Own(activity.Call<AndroidJavaObject>("getContentResolver"));
             if (resolver == null)
                 throw new InvalidOperationException("Android content resolver is unavailable.");
@@ -51,7 +117,7 @@ internal static class MinkyuLibraryBridge
                     if (obbDir == null)
                         throw new IOException("Android expansion directory is unavailable.");
                     var directory = obbDir.Call<string>("getAbsolutePath");
-                    ImportExpansion(directory, sha, () => OpenUri(resolver, ExpansionUri));
+                    ImportExpansion(directory, sha, () => OpenUri(resolver, ExpansionUri), GetVersionCode(activity));
                 }
                 catch (Exception ex)
                 {
@@ -65,7 +131,7 @@ internal static class MinkyuLibraryBridge
                     throw new InvalidDataException("Unsupported manager catalog content URI.");
                 var session = intent.Call<string>("getStringExtra", (Il2CppSystem.String)"minkyu.session");
                 using var stream = OpenUri(resolver, CatalogUri);
-                return Synchronize(root, stream, session, uri => OpenUri(resolver, uri));
+                return Synchronize(root, stream, session, uri => OpenUri(resolver, uri), verifiedIds);
             }
         }
         catch (Exception ex)
@@ -73,13 +139,16 @@ internal static class MinkyuLibraryBridge
             Mod.Log.Error("CA_MINKYU_SYNC_FAILED preserving previous library: " + ex.Message);
         }
 
-        return ReadPersistedPaths(root);
+        return ReadPersistedPaths(root, verifiedIds);
     }
 
-    internal static IReadOnlyList<string> Synchronize(string root, Stream catalogStream, string expectedSession, Func<string, Stream> openChart)
+    internal static IReadOnlyList<string> Synchronize(string root, Stream catalogStream, string expectedSession, Func<string, Stream> openChart, Dictionary<string, string> verifiedIds = null)
     {
         ValidateSession(expectedSession);
         root = Path.GetFullPath(root);
+        var receiptPath = InternalReceiptPath ?? Path.Combine(root, "verified-receipts.json");
+        var receipts = ReadReceipts(receiptPath);
+        var receiptsDirty = false;
         var catalog = ReadCatalog(catalogStream);
         if (!string.Equals(catalog.Session, expectedSession, StringComparison.Ordinal))
             throw new InvalidDataException("Manager catalog session does not match launch session.");
@@ -87,21 +156,45 @@ internal static class MinkyuLibraryBridge
         var library = new AlbumLibrary(Path.Combine(root, "Library"), options);
         var committed = new HashSet<string>(ReadPersistedPaths(root), StringComparer.Ordinal);
         Mod.Log.Msg("CA_MINKYU_SYNC_BEGIN albums=" + catalog.Albums.Count);
-        var paths = new List<string>();
+        var paths = new List<string>(catalog.Albums.Count);
+        var reusedCount = 0;
         foreach (var entry in catalog.Albums)
         {
             var cached = Path.Combine(library.RootDirectory, entry.Id + ".mdm");
-            if (committed.Contains(cached) && MatchesCachedChart(cached, entry.Id, options.MaxArchiveBytes))
+            if (committed.Contains(cached))
             {
-                paths.Add(cached);
-                continue;
+                if (MatchesReceipt(cached, entry.Id, options.MaxArchiveBytes, receipts))
+                {
+                    paths.Add(cached);
+                    if (verifiedIds != null) verifiedIds[cached] = entry.Id;
+                    reusedCount++;
+                    continue;
+                }
+                if (MatchesCachedChart(cached, entry.Id, options.MaxArchiveBytes))
+                {
+                    paths.Add(cached);
+                    if (verifiedIds != null) verifiedIds[cached] = entry.Id;
+                    if (TryBuildReceipt(cached, out var built))
+                    {
+                        receipts[entry.Id] = built;
+                        receiptsDirty = true;
+                    }
+                    continue;
+                }
             }
             using var source = openChart(entry.Uri);
-            paths.Add(library.Import(source, archive =>
+            var importedPath = library.Import(source, archive =>
             {
                 if (!string.Equals(archive.Id, entry.Id, StringComparison.Ordinal))
                     throw new InvalidDataException("Manager chart bytes do not match the declared SHA-256.");
-            }));
+            });
+            paths.Add(importedPath);
+            if (verifiedIds != null) verifiedIds[importedPath] = entry.Id;
+            if (TryBuildReceipt(importedPath, out var newReceipt))
+            {
+                receipts[entry.Id] = newReceipt;
+                receiptsDirty = true;
+            }
         }
 
         var manifest = new JObject
@@ -112,6 +205,15 @@ internal static class MinkyuLibraryBridge
         };
         AtomicWrite(Path.Combine(root, "catalog.json"), StrictUtf8.GetBytes(manifest.ToString(Formatting.None)));
         var active = new HashSet<string>(paths, StringComparer.Ordinal);
+        var activeIds = new HashSet<string>(catalog.Albums.Select(a => a.Id), StringComparer.Ordinal);
+        foreach (var staleId in receipts.Keys.Where(k => !activeIds.Contains(k)).ToArray())
+        {
+            receipts.Remove(staleId);
+            receiptsDirty = true;
+        }
+        if (receiptsDirty)
+            SaveReceipts(receiptPath, receipts);
+
         var removed = 0;
         foreach (var cached in library.EnumeratePaths())
         {
@@ -130,8 +232,96 @@ internal static class MinkyuLibraryBridge
 
         if (removed > 0)
             Mod.Log.Msg("CA_MINKYU_CACHE_REMOVED files=" + removed);
-        Mod.Log.Msg("CA_MINKYU_SYNC_READY albums=" + paths.Count + " freshLaunchRequired=true");
+        Mod.Log.Msg($"CA_MINKYU_SYNC_READY albums={paths.Count} receiptReused={reusedCount} freshLaunchRequired=true");
         return paths;
+    }
+
+    private static Dictionary<string, ChartReceipt> ReadReceipts(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 0 || info.Length > 512 * 1024)
+                return new Dictionary<string, ChartReceipt>(StringComparer.Ordinal);
+            return JsonConvert.DeserializeObject<Dictionary<string, ChartReceipt>>(File.ReadAllText(path))
+                ?? new Dictionary<string, ChartReceipt>(StringComparer.Ordinal);
+        }
+        catch { return new Dictionary<string, ChartReceipt>(StringComparer.Ordinal); }
+    }
+
+    private static void SaveReceipts(string path, Dictionary<string, ChartReceipt> receipts)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            AtomicWrite(path, StrictUtf8.GetBytes(JsonConvert.SerializeObject(receipts)));
+        }
+        catch { }
+    }
+
+    private static string ComputeEdgeHash(FileStream stream, long length)
+    {
+        const int edgeBytes = 4096;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[edgeBytes];
+        stream.Position = 0;
+        var headLen = (int)Math.Min(edgeBytes, length);
+        var offset = 0;
+        while (offset < headLen)
+        {
+            var r = stream.Read(buffer, offset, headLen - offset);
+            if (r == 0) break;
+            offset += r;
+        }
+        hash.AppendData(buffer, 0, offset);
+        if (length > edgeBytes)
+        {
+            var tailStart = Math.Max(headLen, length - edgeBytes);
+            var tailLen = (int)(length - tailStart);
+            stream.Position = tailStart;
+            offset = 0;
+            while (offset < tailLen)
+            {
+                var r = stream.Read(buffer, offset, tailLen - offset);
+                if (r == 0) break;
+                offset += r;
+            }
+            hash.AppendData(buffer, 0, offset);
+        }
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    private static bool TryBuildReceipt(string path, out ChartReceipt receipt)
+    {
+        receipt = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 0) return false;
+            using var stream = File.OpenRead(path);
+            var edge = ComputeEdgeHash(stream, info.Length);
+            receipt = new ChartReceipt { Length = info.Length, Mtime = info.LastWriteTimeUtc.Ticks, EdgeHash = edge };
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool MatchesReceipt(string path, string id, long maximumBytes, Dictionary<string, ChartReceipt> receipts)
+    {
+        if (!receipts.TryGetValue(id, out var receipt) || string.IsNullOrEmpty(receipt.EdgeHash))
+            return false;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 0 || info.Length > maximumBytes)
+                return false;
+            if (info.Length != receipt.Length || info.LastWriteTimeUtc.Ticks != receipt.Mtime)
+                return false;
+            using var stream = File.OpenRead(path);
+            return string.Equals(ComputeEdgeHash(stream, info.Length), receipt.EdgeHash, StringComparison.Ordinal);
+        }
+        catch { return false; }
     }
 
     private static bool MatchesCachedChart(string path, string id, long maximumBytes)
@@ -145,7 +335,7 @@ internal static class MinkyuLibraryBridge
         catch (UnauthorizedAccessException) { return false; }
     }
 
-    internal static IReadOnlyList<string> ReadPersistedPaths(string root)
+    internal static IReadOnlyList<string> ReadPersistedPaths(string root, Dictionary<string, string> verifiedIds = null)
     {
         try
         {
@@ -154,7 +344,17 @@ internal static class MinkyuLibraryBridge
                 return Array.Empty<string>();
             using var stream = File.OpenRead(manifest);
             var catalog = ReadCatalog(stream);
-            return catalog.Albums.Select(e => Path.Combine(root, "Library", e.Id + ".mdm")).Where(File.Exists).ToArray();
+            var receipts = verifiedIds != null ? ReadReceipts(InternalReceiptPath ?? Path.Combine(root, "verified-receipts.json")) : null;
+            var result = new List<string>(catalog.Albums.Count);
+            foreach (var entry in catalog.Albums)
+            {
+                var path = Path.Combine(root, "Library", entry.Id + ".mdm");
+                if (!File.Exists(path)) continue;
+                result.Add(path);
+                if (verifiedIds != null && receipts != null && MatchesReceipt(path, entry.Id, new MdmReadOptions().MaxArchiveBytes, receipts))
+                    verifiedIds[path] = entry.Id;
+            }
+            return result;
         }
         catch (Exception ex)
         {
@@ -203,14 +403,14 @@ internal static class MinkyuLibraryBridge
         return new Catalog(session, entries);
     }
 
-    internal static void ImportExpansion(string directory, string expectedSha, Func<Stream> openExpansion)
+    internal static void ImportExpansion(string directory, string expectedSha, Func<Stream> openExpansion, int versionCode = 637)
     {
         var sha = ValidateId(expectedSha);
         if (string.IsNullOrEmpty(directory) || !Path.IsPathFullyQualified(directory))
             throw new InvalidDataException("Android expansion directory must be absolute.");
         Directory.CreateDirectory(directory);
-        var destination = Path.Combine(directory, ExpansionName);
-        Mod.Log.Msg("CA_MINKYU_EXPANSION_BEGIN build=637");
+        var destination = Path.Combine(directory, $"main.{versionCode}.com.prpr.musedash.obb");
+        Mod.Log.Msg("CA_MINKYU_EXPANSION_BEGIN build=" + versionCode);
         var verification = System.Diagnostics.Stopwatch.StartNew();
         if (Minkyu.Shared.LaunchFileVerification.Verify(destination, sha, MaxExpansionBytes, out var receiptReused))
         {

@@ -13,14 +13,18 @@ internal static class StageAdapter
         if (!album.Charts.TryGetValue(difficulty, out var chart))
             throw new InvalidDataException("Missing custom difficulty " + difficulty);
         var header = chart.Headers;
+        var rawScene = header.TryGetValue("GENRE", out var scene) ? scene : album.Metadata.Scene;
+        if (!string.IsNullOrEmpty(rawScene) && rawScene.StartsWith("scene_", StringComparison.Ordinal) && rawScene.Length > 8 &&
+            int.TryParse(rawScene.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out var normalizedScene))
+            rawScene = normalizedScene is >= 1 and <= 9 ? "scene_0" + normalizedScene.ToString(CultureInfo.InvariantCulture) : "scene_" + normalizedScene.ToString(CultureInfo.InvariantCulture);
         var bms = new Bms
         {
             Info = new BmsInfo
             {
                 Name = album.AssetPrefix + "_map" + difficulty,
-                Genre = header.TryGetValue("GENRE", out var scene) ? scene : album.Metadata.Scene,
+                Genre = rawScene,
                 Bpm = (float)chart.BaseBpm,
-                Player = header.TryGetValue("PLAYER", out var player) && int.TryParse(player, out var speed) ? speed : 1
+                Player = header.TryGetValue("PLAYER", out var player) && int.TryParse(player, NumberStyles.Integer, CultureInfo.InvariantCulture, out var speed) ? speed : 1
             },
             Notes = chart.Events.Select(e => new RawNote((float)e.Seconds, e.Value, e.Channel)).OrderBy(e => e.Time).ThenBy(e => e.Tone == "15" ? 0 : 1).ToList(),
             Md5 = chart.Md5
@@ -34,6 +38,7 @@ internal static class StageAdapter
         stage.md5 = chart.Md5;
         stage.sceneEvents = SceneEvents(chart);
         stage.name = album.Metadata.Name;
+        CustomDialogue.Load(album, difficulty, stage);
         GlobalDataBase.dbStageInfo.SetStageInfo(stage);
         Mod.Log.Msg($"CA_STAGE_READY uid={album.Uid} difficulty={difficulty} objects={stage.musicDatas.Count}");
         return stage;

@@ -23,55 +23,98 @@ internal static class SelectiveEffects
     private static readonly Dictionary<int, (GameObject Object, bool Active)> objects = new();
     private static readonly Dictionary<int, (Il2CppSpine.Unity.SkeletonAnimation Animation, float Alpha)> enemyAlpha = new();
     private static bool snapshotHooked;
-    private static bool enabled, all, judgement, perfect, great, pass, girlHit, hold, music, heart, boss, dust, hurt, elfin, stars, truePerfect;
+    private static bool enabled, lowSpecActive, all, judgement, perfect, great, pass, girlHit, hold, music, heart, boss, dust, hurt, elfin, stars, truePerfect;
     private static bool fever, feverBackground, feverStars, feverTransition, hit, hitAnimation;
     private static bool health, score, progress, pause, combo, background, floorOnly, hitPoints, girl, hideElfin;
     private static int judgementSize;
+    private static bool qualityOverridden;
+    private static int origAntiAliasing, origPixelLightCount;
+    private static ShadowQuality origShadows;
+
+    private static readonly Dictionary<string, byte> effectClassificationCache = new(StringComparer.Ordinal);
+    private const byte EffectHide = 1;
+    private const byte EffectStars = 2;
+    private const byte EffectJudgement = 4;
+
+    private static void ApplyLowSpecQuality(bool active)
+    {
+        try
+        {
+            if (active)
+            {
+                if (!qualityOverridden)
+                {
+                    origAntiAliasing = QualitySettings.antiAliasing;
+                    origPixelLightCount = QualitySettings.pixelLightCount;
+                    origShadows = QualitySettings.shadows;
+                    qualityOverridden = true;
+                }
+                if (QualitySettings.antiAliasing != 0) QualitySettings.antiAliasing = 0;
+                if (QualitySettings.pixelLightCount != 0) QualitySettings.pixelLightCount = 0;
+                if (QualitySettings.shadows != ShadowQuality.Disable) QualitySettings.shadows = ShadowQuality.Disable;
+            }
+            else if (qualityOverridden)
+            {
+                QualitySettings.antiAliasing = origAntiAliasing;
+                QualitySettings.pixelLightCount = origPixelLightCount;
+                QualitySettings.shadows = origShadows;
+                qualityOverridden = false;
+            }
+        }
+        catch { }
+    }
 
     private static void Snapshot()
     {
         if (Mod.Settings == null) return;
-        enabled = Mod.On("Effects.Enabled");
-        all = Mod.On("Effects.All");
-        judgement = Mod.On("Effects.Judgement");
-        perfect = Mod.On("Effects.Perfect");
-        great = Mod.On("Effects.Great");
-        pass = Mod.On("Effects.Pass");
-        girlHit = Mod.On("Effects.GirlHit");
-        hold = Mod.On("Effects.Hold");
-        music = Mod.On("Effects.Music");
-        heart = Mod.On("Effects.Heart");
-        boss = Mod.On("Effects.Boss");
-        dust = Mod.On("Effects.Dust");
-        hurt = Mod.On("Effects.Hurt");
-        elfin = Mod.On("Effects.Elfin");
-        stars = Mod.On("Effects.Stars");
-        truePerfect = Mod.On("Effects.TruePerfect");
-        fever = Mod.On("Effects.Fever");
-        feverBackground = Mod.On("Effects.FeverBackground");
-        feverStars = Mod.On("Effects.FeverStars");
-        feverTransition = Mod.On("Effects.FeverTransition");
-        hit = Mod.On("Effects.Hit");
-        hitAnimation = Mod.On("Effects.HitAnimation");
-        health = Mod.On("Effects.Health");
-        score = Mod.On("Effects.Score");
-        progress = Mod.On("Effects.Progress");
-        pause = Mod.On("Effects.Pause");
-        combo = Mod.On("Effects.Combo");
-        background = Mod.On("Effects.Background");
-        floorOnly = Mod.On("Effects.FloorOnly");
-        hitPoints = Mod.On("Effects.HitPoints");
-        girl = Mod.On("Effects.Girl");
-        hideElfin = Mod.On("Effects.HideElfin");
-        judgementSize = Mod.Settings.Get<int>("Effects.JudgementSize");
+        effectClassificationCache.Clear();
+        var user = Mod.On("Effects.Enabled");
+        lowSpecActive = Mod.On("Performance.LowSpec");
+        enabled = user || lowSpecActive;
+        all = user && Mod.On("Effects.All");
+        judgement = user && Mod.On("Effects.Judgement");
+        perfect = user && Mod.On("Effects.Perfect");
+        great = user && Mod.On("Effects.Great");
+        pass = user && Mod.On("Effects.Pass");
+        girlHit = (user && Mod.On("Effects.GirlHit")) || lowSpecActive;
+        hold = (user && Mod.On("Effects.Hold")) || lowSpecActive;
+        music = (user && Mod.On("Effects.Music")) || lowSpecActive;
+        heart = (user && Mod.On("Effects.Heart")) || lowSpecActive;
+        boss = (user && Mod.On("Effects.Boss")) || lowSpecActive;
+        dust = (user && Mod.On("Effects.Dust")) || lowSpecActive;
+        hurt = user && Mod.On("Effects.Hurt");
+        elfin = (user && Mod.On("Effects.Elfin")) || lowSpecActive;
+        stars = (user && Mod.On("Effects.Stars")) || lowSpecActive;
+        truePerfect = user && Mod.On("Effects.TruePerfect");
+        fever = user && Mod.On("Effects.Fever");
+        feverBackground = (user && Mod.On("Effects.FeverBackground")) || lowSpecActive;
+        feverStars = (user && Mod.On("Effects.FeverStars")) || lowSpecActive;
+        feverTransition = (user && Mod.On("Effects.FeverTransition")) || lowSpecActive;
+        hit = (user && Mod.On("Effects.Hit")) || lowSpecActive;
+        hitAnimation = (user && Mod.On("Effects.HitAnimation")) || lowSpecActive;
+        health = user && Mod.On("Effects.Health");
+        score = user && Mod.On("Effects.Score");
+        progress = user && Mod.On("Effects.Progress");
+        pause = user && Mod.On("Effects.Pause");
+        combo = user && Mod.On("Effects.Combo");
+        background = user && Mod.On("Effects.Background");
+        floorOnly = user && Mod.On("Effects.FloorOnly");
+        hitPoints = user && Mod.On("Effects.HitPoints");
+        girl = user && Mod.On("Effects.Girl");
+        hideElfin = user && Mod.On("Effects.HideElfin");
+        judgementSize = user ? Mod.Settings.Get<int>("Effects.JudgementSize") : 100;
+        ApplyLowSpecQuality(InBattle && lowSpecActive);
         if (snapshotHooked) return;
         snapshotHooked = true;
-        Mod.Settings.Changed += () => { if (InBattle) Snapshot(); };
+        Mod.Settings.Changed += () => { if (InBattle) Snapshot(); else ApplyLowSpecQuality(false); };
     }
+
+    private static readonly HashSet<int> hiddenRoots = new();
 
     internal static void HideVisuals(GameObject root)
     {
         if (root == null) return;
+        hiddenRoots.Add(root.GetInstanceID());
         foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
         {
             renderers.TryAdd(renderer.GetInstanceID(), (renderer, renderer.enabled));
@@ -91,7 +134,8 @@ internal static class SelectiveEffects
     }
     internal static void RestoreVisuals(GameObject root)
     {
-        if (root == null || renderers.Count == 0 && graphics.Count == 0) return;
+        if (root == null || (renderers.Count == 0 && graphics.Count == 0)) return;
+        if (!hiddenRoots.Remove(root.GetInstanceID())) return;
         foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
             if (renderers.Remove(renderer.GetInstanceID(), out var state)) renderer.enabled = state.Enabled;
         foreach (var graphic in root.GetComponentsInChildren<Graphic>(true))
@@ -112,6 +156,8 @@ internal static class SelectiveEffects
     internal static void End()
     {
         InBattle = false;
+        ApplyLowSpecQuality(false);
+        hiddenRoots.Clear();
         foreach (var state in renderers.Values) if (state.Renderer != null) state.Renderer.enabled = state.Enabled;
         foreach (var state in graphics.Values) if (state.Graphic != null) state.Graphic.enabled = state.Enabled;
         foreach (var state in colors.Values) if (state.Graphic != null) state.Graphic.color = state.Color;
@@ -148,31 +194,40 @@ internal static class SelectiveEffects
     {
         if (!Enabled || instance == null) return;
         if (all) { HideVisuals(instance); return; }
-        var uid = effect?.uid ?? instance.name;
-        var isPerfect = uid.Contains("Perfect", StringComparison.OrdinalIgnoreCase);
-        var isGreat = uid.Contains("Great", StringComparison.OrdinalIgnoreCase);
-        var isPass = uid.Contains("Pass", StringComparison.OrdinalIgnoreCase);
-        var isJudgement = isPerfect || isGreat || isPass;
-        var isGirlFx = uid.Contains("girl_fx_atk", StringComparison.OrdinalIgnoreCase);
-        var hide = isJudgement && judgement
-            || perfect && isPerfect
-            || great && isGreat
-            || pass && isPass
-            || girlHit && isGirlFx
-            || hold && uid.Contains("press_top_fx", StringComparison.OrdinalIgnoreCase)
-            || music && (uid.Contains("fx_score", StringComparison.Ordinal) || uid.Contains("TxtScoreGet", StringComparison.Ordinal))
-            || heart && (uid.Contains("fx_hp", StringComparison.Ordinal) || uid.Contains("TxtHpGet", StringComparison.Ordinal))
-            || boss && uid.Contains("boss", StringComparison.OrdinalIgnoreCase)
-            || dust && uid.Contains("dust_fx", StringComparison.OrdinalIgnoreCase)
-            || hurt && uid.Contains("TxtHurt", StringComparison.OrdinalIgnoreCase)
-            || elfin && uid.Contains("elfin", StringComparison.OrdinalIgnoreCase);
-        if (hide) { HideVisuals(instance); return; }
-        if (stars && isGirlFx)
+        var uid = effect?.uid ?? instance.name ?? "";
+        if (!effectClassificationCache.TryGetValue(uid, out var flags))
+        {
+            var isPerfect = uid.Contains("Perfect", StringComparison.OrdinalIgnoreCase);
+            var isGreat = uid.Contains("Great", StringComparison.OrdinalIgnoreCase);
+            var isPass = uid.Contains("Pass", StringComparison.OrdinalIgnoreCase);
+            var isJudgement = isPerfect || isGreat || isPass;
+            var isGirlFx = uid.Contains("girl_fx_atk", StringComparison.OrdinalIgnoreCase);
+            var hide = isJudgement && judgement
+                || perfect && isPerfect
+                || great && isGreat
+                || pass && isPass
+                || girlHit && isGirlFx
+                || hold && uid.Contains("press_top_fx", StringComparison.OrdinalIgnoreCase)
+                || music && (uid.Contains("fx_score", StringComparison.Ordinal) || uid.Contains("TxtScoreGet", StringComparison.Ordinal))
+                || heart && (uid.Contains("fx_hp", StringComparison.Ordinal) || uid.Contains("TxtHpGet", StringComparison.Ordinal))
+                || boss && uid.Contains("boss", StringComparison.OrdinalIgnoreCase)
+                || dust && uid.Contains("dust_fx", StringComparison.OrdinalIgnoreCase)
+                || hurt && uid.Contains("TxtHurt", StringComparison.OrdinalIgnoreCase)
+                || elfin && uid.Contains("elfin", StringComparison.OrdinalIgnoreCase);
+            flags = 0;
+            if (hide) flags |= EffectHide;
+            if (stars && isGirlFx) flags |= EffectStars;
+            if (isJudgement) flags |= EffectJudgement;
+            if (effectClassificationCache.Count < 256)
+                effectClassificationCache[uid] = flags;
+        }
+        if ((flags & EffectHide) != 0) { HideVisuals(instance); return; }
+        if ((flags & EffectStars) != 0)
         {
             var starRoot = instance.transform.Find("fx_star");
             if (starRoot != null) HideVisuals(starRoot.gameObject);
         }
-        if (isJudgement && (judgementSize != 100 || scales.Count != 0))
+        if ((flags & EffectJudgement) != 0 && (judgementSize != 100 || scales.Count != 0))
         {
             var scale = judgementSize / 100f;
             var transform = instance.transform;
@@ -384,6 +439,12 @@ internal static class EffectReusePatch
 
 [HarmonyPatch(typeof(StatisticsManager), nameof(StatisticsManager.OnBattleEnd))]
 internal static class EffectResultsCleanup
+{
+    private static void Prefix() => Mod.Guard(SelectiveEffects.End);
+}
+
+[HarmonyPatch(typeof(Il2CppFormulaBase.StageBattleComponent), nameof(Il2CppFormulaBase.StageBattleComponent.Exit))]
+internal static class EffectBattleExitCleanup
 {
     private static void Prefix() => Mod.Guard(SelectiveEffects.End);
 }

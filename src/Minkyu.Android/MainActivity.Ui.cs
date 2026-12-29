@@ -76,18 +76,20 @@ public sealed partial class MainActivity
         page.SetOnApplyWindowInsetsListener(new PageInsets());
         var toolbar = new MaterialToolbar(this)
         {
-            Title = setup ? "Setup" : settings ? "Settings" : "Songs"
+            Title = setup ? "Setup" : settings ? "Settings" : mdmc ? "MDMC" : "Songs"
         };
-        if (settings || setup)
+        if (settings || setup || mdmc)
         {
-            if (settings || Preferences.GetBoolean("setup.complete", false) || setupStep > 0)
+            if (settings || mdmc || Preferences.GetBoolean("setup.complete", false) || setupStep > 0)
             {
                 toolbar.SetNavigationIcon(Resource.Drawable.ic_arrow_back);
                 toolbar.NavigationClick += (_, _) =>
                 {
                     if (busy)
                         return;
-                    if (settings)
+                    if (mdmc)
+                        CloseMdmc();
+                    else if (settings)
                         settings = false;
                     else if (setupStep > 0)
                         SetSetupStep(setupStep - 1);
@@ -143,6 +145,8 @@ public sealed partial class MainActivity
             else
                 RenderSettings();
         }
+        else if (mdmc)
+            RenderMdmc();
         else
             RenderLibrary();
         page.AddView(status);
@@ -233,6 +237,9 @@ public sealed partial class MainActivity
         footer.SetGravity(GravityFlags.CenterVertical);
         summary = Text("");
         footer.AddView(summary, new LinearLayout.LayoutParams(0, -2, 1));
+        var browseMdmc = ActionButton("MDMC", OpenMdmc, secondary: true);
+        browseMdmc.Icon = GetDrawable(Resource.Drawable.ic_download);
+        footer.AddView(browseMdmc, new LinearLayout.LayoutParams(-2, -2) { RightMargin = D(8) });
         var launch = ActionButton("Play", Launch);
         launch.Icon = GetDrawable(Resource.Drawable.ic_play_arrow);
         footer.AddView(launch);
@@ -375,10 +382,45 @@ public sealed partial class MainActivity
             SetSetupStep(0);
             Render();
         });
-        Setting("Copy crash log", null, CopyCrashLog);
-        Setting("About", "Version 0.2.1", () => new MaterialAlertDialogBuilder(this).SetTitle("Minkyu")!.SetMessage("Version 0.2.1")!.SetPositiveButton("Close", (_, _) =>
+        var diagOn = DiagnosticLoggingEnabled;
+        Setting(
+            "Diagnostic logging",
+            diagOn ? "On (local only — tap to disable)" : "Off — enable only when reporting a bug",
+            ToggleDiagnosticLogging);
+        Setting("Share bug report file", "Export sanitized MelonLoader & game logs (.txt) to send with screenshots/GIFs", ShareBugReport);
+        Setting("Copy crash log", "Copy sanitized diagnostics to clipboard", CopyCrashLog);
+        var ver = PackageManager?.GetPackageInfo(PackageName!, 0)?.VersionName ?? "0.3.4";
+        Setting("About", "Version " + ver, () => new MaterialAlertDialogBuilder(this).SetTitle("Minkyu")!.SetMessage("Version " + ver + " (Multi-version: 6.9.0, 6.10.0 & future builds)")!.SetPositiveButton("Close", (_, _) =>
         {
         })!.Show());
+    }
+
+    private void ToggleDiagnosticLogging()
+    {
+        if (DiagnosticLoggingEnabled)
+        {
+            DiagnosticLoggingEnabled = false;
+            Toast.MakeText(this, "Diagnostic logging turned off.", ToastLength.Short)!.Show();
+            Render();
+            return;
+        }
+
+        new MaterialAlertDialogBuilder(this)
+            .SetTitle("Enable diagnostic logging?")!
+            .SetMessage(
+                "Privacy notice:\n\n" +
+                "• Logs are saved ONLY on your device and are NEVER uploaded or sent automatically.\n" +
+                "• Only technical mod & game logs (MelonLoader, Cinema sync, errors) are recorded so you can manually attach them with a screenshot or GIF when reporting a bug.\n" +
+                "• Personal fields (emails, tokens, user IDs) are automatically redacted when exporting a report.\n" +
+                "• Turn this off again after reproducing the bug for best performance.")!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .SetPositiveButton("I understand, enable", (_, _) =>
+            {
+                DiagnosticLoggingEnabled = true;
+                Toast.MakeText(this, "Diagnostic logging enabled (local only). Launch Muse Dash from Minkyu to record.", ToastLength.Long)!.Show();
+                Render();
+            })!
+            .Show();
     }
 
     private bool copyingCrashLog;
@@ -390,17 +432,49 @@ public sealed partial class MainActivity
         try
         {
             var context = ApplicationContext!;
-            var report = await Task.Run(() => Diagnostics.CreateReport(context));
+            var diagOn = DiagnosticLoggingEnabled;
+            var report = await Task.Run(() => Diagnostics.CreateReport(context, forFile: false, diagnosticLoggingEnabled: diagOn));
             if (IsDestroyed || IsFinishing) return;
             var clipboard = GetSystemService(ClipboardService) as Android.Content.ClipboardManager
                 ?? throw new InvalidOperationException("Clipboard unavailable.");
             clipboard.PrimaryClip = ClipData.NewPlainText("Minkyu crash log", report);
-            Toast.MakeText(this, "Crash log copied", ToastLength.Short)!.Show();
+            Toast.MakeText(this, "Sanitized crash log copied", ToastLength.Short)!.Show();
         }
         catch (Exception ex)
         {
             if (!IsDestroyed && !IsFinishing)
                 new MaterialAlertDialogBuilder(this)!.SetTitle("Couldn't copy the log")!.SetMessage(ex.Message)!.SetPositiveButton("OK", (_, _) => { })!.Show();
+        }
+        finally
+        {
+            copyingCrashLog = false;
+        }
+    }
+
+    private async void ShareBugReport()
+    {
+        if (copyingCrashLog) return;
+        copyingCrashLog = true;
+        try
+        {
+            var context = ApplicationContext!;
+            var diagOn = DiagnosticLoggingEnabled;
+            await Task.Run(() => Diagnostics.WriteReportFile(context, diagOn));
+            if (IsDestroyed || IsFinishing) return;
+            var uri = Uri.Parse($"content://{LibraryStore.Authority}/report")!;
+            var share = new Intent(Intent.ActionSend);
+            share.SetType("text/plain");
+            share.PutExtra(Intent.ExtraStream, uri);
+            share.PutExtra(Intent.ExtraSubject, "Minkyu bug report");
+            share.PutExtra(Intent.ExtraText, "Sanitized Minkyu + MelonLoader diagnostic log (you can attach screenshots or GIFs alongside this file).");
+            share.AddFlags(ActivityFlags.GrantReadUriPermission);
+            share.ClipData = ClipData.NewRawUri("Minkyu bug report", uri);
+            StartActivity(Intent.CreateChooser(share, "Share bug report (.txt)"));
+        }
+        catch (Exception ex)
+        {
+            if (!IsDestroyed && !IsFinishing)
+                new MaterialAlertDialogBuilder(this)!.SetTitle("Couldn't export bug report")!.SetMessage(ex.Message)!.SetPositiveButton("OK", (_, _) => { })!.Show();
         }
         finally
         {

@@ -22,8 +22,9 @@ public static class BundledBindings
         using (var hashing = manifest.Open())
             fingerprint = Convert.ToHexString(SHA256.HashData(hashing));
         using var reader = new StreamReader(manifest.Open(), Encoding.UTF8);
-        if (reader.ReadLine() != GameHash)
-            throw new InvalidDataException("Bindings target a different game build.");
+        var manifestGameHash = reader.ReadLine()?.Trim();
+        if (string.IsNullOrEmpty(manifestGameHash) || manifestGameHash.Length != 64 || manifestGameHash.Any(c => !char.IsAsciiHexDigit(c)))
+            throw new InvalidDataException("Invalid binding game hash.");
         var records = new Dictionary<string, (long Size, string Hash)>(StringComparer.Ordinal);
         long total = 0;
         string? line;

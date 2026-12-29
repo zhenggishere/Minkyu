@@ -8,9 +8,9 @@ namespace Minkyu.LoaderFixes;
 
 public static class FirstRunBootstrap
 {
-    public static void CopyAssets()
+    public static bool CopyAssets()
     {
-        try { CopyAssetsCore(); }
+        try { return CopyAssetsCore(); }
         catch (Exception ex)
         {
             LoadingProgress.Report("Setup failed - prepare the game again in Minkyu", 0);
@@ -19,9 +19,36 @@ public static class FirstRunBootstrap
         }
     }
 
-    private static void CopyAssetsCore()
+    private static int GetVersionCode()
+    {
+        try
+        {
+            using var unity = JNI.FindClass("com/unity3d/player/UnityPlayer");
+            using var activity = JNI.GetStaticObjectField<JObject>(unity, JNI.GetStaticFieldID(unity, "currentActivity", "Landroid/app/Activity;"));
+            using var activityClass = JNI.GetObjectClass(activity);
+            using var pm = JNI.CallObjectMethod<JObject>(activity, JNI.GetMethodID(activityClass, "getPackageManager", "()Landroid/content/pm/PackageManager;"));
+            using var pkgName = JNI.CallObjectMethod<JString>(activity, JNI.GetMethodID(activityClass, "getPackageName", "()Ljava/lang/String;"));
+            using var pmClass = JNI.GetObjectClass(pm);
+            using var pkgInfo = JNI.CallObjectMethod<JObject>(pm, JNI.GetMethodID(pmClass, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;"), new JValue(pkgName), new JValue(0));
+            using var infoClass = JNI.GetObjectClass(pkgInfo);
+            var code = JNI.GetField<int>(pkgInfo, JNI.GetFieldID(infoClass, "versionCode", "I"));
+            if (code > 0) return code;
+        }
+        catch (Exception ex)
+        {
+            MelonLogger.Msg("MK_VERSION_CODE_FALLBACK " + ex.Message);
+        }
+        return 637;
+    }
+
+    private static string ExpansionFileName(int versionCode) => $"main.{versionCode}.com.prpr.musedash.obb";
+
+    private static bool CopyAssetsCore()
     {
         LoadingProgress.Report("Checking game files", 5);
+        var versionCode = GetVersionCode();
+        var expansionName = ExpansionFileName(versionCode);
+        MelonLogger.Msg($"MK_BOOTSTRAP_VERSION versionCode={versionCode} obb={expansionName}");
         var root = MelonEnvironment.MelonBaseDirectory;
         var copied = 0;
         foreach (var relative in new[]
@@ -57,50 +84,81 @@ public static class FirstRunBootstrap
         LoadingProgress.Report("Getting ready", 15);
         var bindingTarget = MelonEnvironment.Il2CppAssembliesDirectory;
         var gameIdentity = GameIdentity();
+        var bundledAsset = $"minkyu/bindings-{versionCode}.zip";
+        var bindingsReady = false;
         if (Minkyu.Shared.BundledBindings.IsInstalled(bindingTarget, gameIdentity))
         {
             // Extract the bundle only when it is new or a wrapper is missing, so a normal launch
             // does not pay to unpack 20 MB out of the APK before Unity even starts.
             MelonLogger.Msg("MK_BUNDLED_BINDINGS_READY reused=true runtimeGeneration=false");
             LoadingProgress.Report("Getting ready", 60);
+            bindingsReady = true;
         }
         else
         {
-            var bindingZip = Path.Combine(root, "minkyu-bindings.pending.zip");
-            try
+            Stream? assetStream = null;
+            try { assetStream = APKAssetManager.GetAssetStream(bundledAsset); }
+            catch { assetStream = null; }
+
+            if (assetStream != null)
             {
-                using (var source = APKAssetManager.GetAssetStream("minkyu/bindings-637.zip"))
-                using (var output = File.Create(bindingZip))
+                var bindingZip = Path.Combine(root, "minkyu-bindings.pending.zip");
+                try
                 {
-                    var buffer = new byte[64 * 1024];
-                    long total = 0;
-                    int count;
-                    while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
+                    using (assetStream)
+                    using (var output = File.Create(bindingZip))
                     {
-                        total += count;
-                        if (total > 32L * 1024 * 1024) throw new InvalidDataException("Binding archive too large.");
-                        output.Write(buffer, 0, count);
+                        var buffer = new byte[64 * 1024];
+                        long total = 0;
+                        int count;
+                        while ((count = assetStream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            total += count;
+                            if (total > 64L * 1024 * 1024) throw new InvalidDataException("Binding archive too large.");
+                            output.Write(buffer, 0, count);
+                        }
                     }
+
+                    Minkyu.Shared.BundledBindings.ResetBindings(bindingTarget);
+                    using var bindings = File.OpenRead(bindingZip);
+                    Minkyu.Shared.BundledBindings.Install(bindings, bindingTarget,
+                        (done, total) => LoadingProgress.Report($"Getting ready {done}/{total}", 15 + done * 45 / total));
+                    Minkyu.Shared.BundledBindings.RecordGameIdentity(bindingTarget, gameIdentity);
+                    MelonLogger.Msg($"MK_BUNDLED_BINDINGS_READY versionCode={versionCode} runtimeGeneration=false");
+                    bindingsReady = true;
                 }
-
-                using var bindings = File.OpenRead(bindingZip);
-                Minkyu.Shared.BundledBindings.Install(bindings, bindingTarget,
-                    (done, total) => LoadingProgress.Report($"Getting ready {done}/{total}", 15 + done * 45 / total));
+                finally
+                {
+                    if (File.Exists(bindingZip)) File.Delete(bindingZip);
+                }
             }
-            finally
+            else
             {
-                if (File.Exists(bindingZip)) File.Delete(bindingZip);
+                // No pre-baked bindings for this build: allow MelonLoader's offline Il2CppAssemblyGenerator to run.
+                var identityFile = Path.Combine(bindingTarget, Minkyu.Shared.BundledBindings.GameIdentityName);
+                var existingAssembly = Path.Combine(bindingTarget, "Assembly-CSharp.dll");
+                if (!string.IsNullOrEmpty(gameIdentity) && File.Exists(identityFile) && File.ReadAllText(identityFile).Trim() == gameIdentity && File.Exists(existingAssembly))
+                {
+                    MelonLogger.Msg($"MK_GENERATED_BINDINGS_REUSED versionCode={versionCode}");
+                    bindingsReady = true;
+                }
+                else
+                {
+                    Minkyu.Shared.BundledBindings.ResetBindings(bindingTarget);
+                    Minkyu.Shared.BundledBindings.RecordGameIdentity(bindingTarget, gameIdentity);
+                    LoadingProgress.Report("Generating game bindings (first run)...", 35);
+                    MelonLogger.Msg($"MK_RUNTIME_BINDINGS_GENERATION versionCode={versionCode} assetMissing={bundledAsset}");
+                    bindingsReady = false;
+                }
             }
-
-            MelonLogger.Msg("MK_BUNDLED_BINDINGS_READY runtimeGeneration=false");
         }
-        Minkyu.Shared.BundledBindings.RecordGameIdentity(bindingTarget, gameIdentity);
         LoadingProgress.Report("Checking game data", 65);
         // Unity needs the OBB before game scripts run; the regular mod initializes too late.
-        ImportExpansion();
-        MountExpansion();
+        ImportExpansion(expansionName);
+        MountExpansion(expansionName);
         SuppressRepackExtractor();
         LoadingProgress.Report("Starting Muse Dash", 95);
+        return bindingsReady;
     }
 
     private static string GameIdentity()
@@ -127,7 +185,7 @@ public static class FirstRunBootstrap
         }
     }
 
-    private static void MountExpansion()
+    private static void MountExpansion(string expansionName)
     {
         using var unity = JNI.FindClass("com/unity3d/player/UnityPlayer");
         using var activity = JNI.GetStaticObjectField<JObject>(unity, JNI.GetStaticFieldID(unity, "currentActivity", "Landroid/app/Activity;"));
@@ -135,7 +193,7 @@ public static class FirstRunBootstrap
         using var directory = JNI.CallObjectMethod<JObject>(activity, JNI.GetMethodID(activityClass, "getObbDir", "()Ljava/io/File;"));
         using var directoryClass = JNI.GetObjectClass(directory);
         using var path = JNI.CallObjectMethod<JString>(directory, JNI.GetMethodID(directoryClass, "getAbsolutePath", "()Ljava/lang/String;"));
-        var expansion = Path.Combine(JNI.GetJStringString(path), "main.637.com.prpr.musedash.obb");
+        var expansion = Path.Combine(JNI.GetJStringString(path), expansionName);
         if (!File.Exists(expansion)) throw new FileNotFoundException("Open Muse Dash from Minkyu to finish setup.", expansion);
         using var assets = JNI.CallObjectMethod<JObject>(activity, JNI.GetMethodID(activityClass, "getAssets", "()Landroid/content/res/AssetManager;"));
         using var assetClass = JNI.GetObjectClass(assets);
@@ -201,7 +259,7 @@ public static class FirstRunBootstrap
         }
     }
 
-    private static void ImportExpansion()
+    private static void ImportExpansion(string expansionName)
     {
         static JObject Call(JObject obj, string name, string signature, params JValue[] args) => JNI.CallObjectMethod<JObject>(obj, JNI.GetMethodID(JNI.GetObjectClass(obj), name, signature), args);
         static string StringExtra(JObject intent, string name)
@@ -226,7 +284,7 @@ public static class FirstRunBootstrap
         using var path = JNI.CallObjectMethod<JString>(directory, JNI.GetMethodID(JNI.GetObjectClass(directory), "getAbsolutePath", "()Ljava/lang/String;"));
         var location = JNI.GetJStringString(path);
         Directory.CreateDirectory(location);
-        var destination = Path.Combine(location, "main.637.com.prpr.musedash.obb");
+        var destination = Path.Combine(location, expansionName);
         var verification = System.Diagnostics.Stopwatch.StartNew();
         if (Minkyu.Shared.LaunchFileVerification.Verify(destination, sha, 4L * 1024 * 1024 * 1024, out var receiptReused))
         {
@@ -299,9 +357,10 @@ public static class FirstRunBootstrap
 
 public static class BootstrapEntrypoint
 {
-    public static void Install(string payload)
+    public static bool Install(string payload)
     {
         var assembly = System.Reflection.Assembly.Load(Convert.FromBase64String(payload));
-        assembly.GetType("Minkyu.LoaderFixes.FirstRunBootstrap")!.GetMethod("CopyAssets")!.Invoke(null, null);
+        var result = assembly.GetType("Minkyu.LoaderFixes.FirstRunBootstrap")!.GetMethod("CopyAssets")!.Invoke(null, null);
+        return result is true;
     }
 }

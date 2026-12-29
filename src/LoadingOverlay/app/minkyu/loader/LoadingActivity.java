@@ -5,7 +5,7 @@ import android.graphics.drawable.ColorDrawable;
 public final class LoadingActivity extends com.unity3d.player.UnityPlayerActivity {
     @Override protected void onCreate(Bundle state) {
         try {
-            java.io.File expansion = new java.io.File(getObbDir(), "main.637.com.prpr.musedash.obb");
+            java.io.File expansion = new java.io.File(getObbDir(), BootstrapActivity.expansionName(this));
             if (!expansion.isFile()) throw new java.io.IOException("Game data missing before Unity startup");
             int cookie = (Integer) android.content.res.AssetManager.class
                     .getMethod("addAssetPath", String.class).invoke(getAssets(), expansion.getPath());

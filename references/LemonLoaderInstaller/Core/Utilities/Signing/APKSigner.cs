@@ -67,92 +67,99 @@ namespace MelonLoader.Installer.Core.Utilities.Signing
 
         #region V2
 
+        private const long MaxZip32Value = 0xFFFFFFFEL;
+
         private void SignV2(string path)
         {
-            FileStream fs = new(path, FileMode.Open);
-            using FileMemory memory = new(fs);
-            using MemoryStream ms = new();
-            using FileMemory outMemory = new(ms);
-            memory.Position = memory.Length() - 22;
-            while (memory.ReadInt() != EndOfCentralDirectory.SIGNATURE)
+            string tempPath = path + ".sign." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                memory.Position -= 4 + 1;
+                using (FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (FileMemory memory = new(fs))
+                using (FileStream outFs = new(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (FileMemory outMemory = new(outFs))
+                {
+                    var eocdPosition = EndOfCentralDirectory.FindPosition(memory);
+                    memory.Position = eocdPosition;
+                    EndOfCentralDirectory eocd = new(memory);
+                    if (eocd.OffsetOfCD == uint.MaxValue || eocd.SizeOfCD == uint.MaxValue)
+                        throw new InvalidDataException("ZIP64 APKs are not supported by this signer.");
+
+                    long cd = eocd.OffsetOfCD;
+                    var section1 = GetSectionDigests(fs, 0, cd);
+                    var section3 = GetSectionDigests(fs, cd, eocdPosition);
+                    var section4 = GetSectionDigests(fs, eocdPosition, fs.Length);
+
+                    int totalChunks = section1.Count + section3.Count + section4.Count;
+                    byte[] topLevel = new byte[1 + 4 + totalChunks * 32];
+                    topLevel[0] = 0x5a;
+                    BitConverter.TryWriteBytes(topLevel.AsSpan(1, 4), (uint)totalChunks);
+                    int offset = 5;
+                    foreach (var chunk in section1) { Buffer.BlockCopy(chunk, 0, topLevel, offset, chunk.Length); offset += chunk.Length; }
+                    foreach (var chunk in section3) { Buffer.BlockCopy(chunk, 0, topLevel, offset, chunk.Length); offset += chunk.Length; }
+                    foreach (var chunk in section4) { Buffer.BlockCopy(chunk, 0, topLevel, offset, chunk.Length); offset += chunk.Length; }
+                    var digest = _sha.ComputeHash(topLevel, 0, offset);
+
+                    uint algorithm = 0x0103;
+
+                    APKSignatureSchemeV2 block = new();
+                    APKSignatureSchemeV2.Signer signer = new();
+
+                    using MemoryStream signedDataMs = new();
+                    using FileMemory memorySignedData = new(signedDataMs);
+                    var signedData = new APKSignatureSchemeV2.Signer.BlockSignedData();
+                    signedData.Digests.Add(new APKSignatureSchemeV2.Signer.BlockSignedData.Digest(algorithm, digest));
+
+                    signedData.Certificates.Add(_xCert.GetEncoded());
+
+                    signedData.Write(memorySignedData);
+                    signer.SignedData = signedDataMs.ToArray();
+
+                    ISigner signerType = SignerUtilities.GetSigner("SHA256WithRSA");
+                    signerType.Init(true, _privateKey);
+                    signerType.BlockUpdate(signer.SignedData, 0, signer.SignedData.Length);
+
+                    signer.Signatures.Add(new APKSignatureSchemeV2.Signer.BlockSignature(algorithm, signerType.GenerateSignature()));
+                    signer.PublicKey = _xCert.CertificateStructure.SubjectPublicKeyInfo.GetDerEncoded();
+                    block.Signers.Add(signer);
+
+                    APKSigningBlock signingBlock = new();
+                    signingBlock.Values.Add(block.ToIDValuePair());
+
+                    memory.Position = 0;
+                    memory.CopyTo(outMemory, cd);
+                    signingBlock.Write(outMemory);
+                    if (outMemory.Position > MaxZip32Value)
+                        throw new InvalidDataException("APK exceeds this signer's supported ZIP size.");
+                    eocd.OffsetOfCD = (uint)outMemory.Position;
+                    memory.Position = cd;
+                    memory.CopyTo(outMemory, eocdPosition - cd);
+                    eocd.Write(outMemory);
+                    outFs.Flush();
+                }
+
+                File.Move(tempPath, path, true);
             }
-            memory.Position -= 4;
-            var eocdPosition = memory.Position;
-            EndOfCentralDirectory eocd = new(memory);
-            var cd = eocd.OffsetOfCD;
-            var section1 = GetSectionDigests(fs, 0, cd);
-            var section3 = GetSectionDigests(fs, cd, eocdPosition);
-            var section4 = GetSectionDigests(fs, eocdPosition, fs.Length);
-
-            var digestChunks = section1.Concat(section3).Concat(section4).ToList();
-
-            byte[] bytes = new byte[1 + 4];
-            bytes[0] = 0x5a;
-            byte[] sizeBytes = BitConverter.GetBytes((uint)digestChunks.Count);
-            bytes[1] = sizeBytes[0];
-            bytes[2] = sizeBytes[1];
-            bytes[3] = sizeBytes[2];
-            bytes[4] = sizeBytes[3];
-            var digest = _sha.ComputeHash([.. bytes, .. digestChunks.Aggregate((a, b) => a.Concat(b).ToArray())]);
-
-            uint algorithm = 0x0103;
-
-            APKSignatureSchemeV2 block = new();
-            APKSignatureSchemeV2.Signer signer = new();
-
-            using MemoryStream signedDataMs = new();
-            using FileMemory memorySignedData = new(signedDataMs);
-            var signedData = new APKSignatureSchemeV2.Signer.BlockSignedData();
-            signedData.Digests.Add(new APKSignatureSchemeV2.Signer.BlockSignedData.Digest(algorithm, digest));
-
-            signedData.Certificates.Add(_xCert.GetEncoded());
-
-            signedData.Write(memorySignedData);
-            signer.SignedData = signedDataMs.ToArray();
-
-            ISigner signerType = SignerUtilities.GetSigner("SHA256WithRSA");
-            signerType.Init(true, _privateKey);
-            signerType.BlockUpdate(signer.SignedData, 0, signer.SignedData.Length);
-
-            signer.Signatures.Add(new APKSignatureSchemeV2.Signer.BlockSignature(algorithm, signerType.GenerateSignature()));
-            signer.PublicKey = _xCert.CertificateStructure.SubjectPublicKeyInfo.GetDerEncoded();
-            block.Signers.Add(signer);
-
-            APKSigningBlock signingBlock = new();
-            signingBlock.Values.Add(block.ToIDValuePair());
-
-            fs.Position = 0;
-            outMemory.WriteBytes(memory.ReadBytes(cd));
-            signingBlock.Write(outMemory);
-            eocd.OffsetOfCD = (int)ms.Position;
-            outMemory.WriteBytes(memory.ReadBytes((int)(eocdPosition - cd)));
-            eocd.Write(outMemory);
-
-            fs.SetLength(0);
-            ms.Position = 0;
-            ms.CopyTo(fs);
-            fs.Close();
+            finally
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
         }
 
         private List<byte[]> GetSectionDigests(FileStream fs, long startOffset, long endOffset)
         {
             var digests = new List<byte[]>();
-            int chunkSize = 1024 * 1024;
+            const int chunkSize = 1024 * 1024;
+            byte[] bytes = new byte[1 + 4 + chunkSize];
+            bytes[0] = 0xa5;
             for (long i = startOffset; i < endOffset; i += chunkSize)
             {
                 fs.Position = i;
-                var size = Math.Min(endOffset - i, chunkSize);
-                byte[] bytes = new byte[1 + 4 + size];
-                bytes[0] = 0xa5;
-                byte[] sizeBytes = BitConverter.GetBytes((uint)size);
-                bytes[1] = sizeBytes[0];
-                bytes[2] = sizeBytes[1];
-                bytes[3] = sizeBytes[2];
-                bytes[4] = sizeBytes[3];
-                fs.ReadExactly(bytes, 5, (int)size);
-                digests.Add(_sha.ComputeHash(bytes));
+                int size = (int)Math.Min(endOffset - i, chunkSize);
+                BitConverter.TryWriteBytes(bytes.AsSpan(1, 4), (uint)size);
+                fs.ReadExactly(bytes, 5, size);
+                digests.Add(_sha.ComputeHash(bytes, 0, 5 + size));
             }
             return digests;
         }

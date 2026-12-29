@@ -1,8 +1,15 @@
 using HarmonyLib;
-using Il2CppHotfixSystem.Core;
 using Il2CppAssets.Scripts.Database;
+using Il2CppHelper;
+using Il2CppHotfixSystem.Core;
+using Il2CppHotfixSystem.Resolver;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using System.Collections;
 using MelonLoader;
+using UnityEngine.AddressableAssets;
+using UnityEngine.AddressableAssets.ResourceLocators;
+using UnityEngine.ResourceManagement.ResourceLocations;
 
 namespace CustomAlbums.Android;
 
@@ -178,5 +185,176 @@ internal static class CustomAudioStart
             Mod.Log.Error("CA_LOCAL_TRACK_PREPARATION_FAILED uid=" + album.Uid + " " + ex);
         }
         finally { LocalTrackDownload.Release(decoded); }
+    }
+}
+
+internal static class HotfixKeyFilter
+{
+    private static Il2CppSystem.Type objectType;
+
+    internal static bool IsSyntheticAlbum(int albumJsonIndex)
+        => albumJsonIndex == AlbumCatalog.AlbumJsonIndex;
+
+    internal static bool IsSyntheticMusic(MusicInfo musicInfo)
+        => musicInfo != null
+           && (musicInfo.albumJsonIndex == AlbumCatalog.AlbumJsonIndex
+               || CustomContentAvailability.Match(musicInfo) != null);
+
+    internal static Il2CppStringArray Empty() => new(0);
+
+    internal static Il2CppStringArray Sanitize(Il2CppStringArray keys, int albumJsonIndex)
+    {
+        if (keys == null || keys.Length == 0)
+            return keys;
+
+        var locators = CollectLocators();
+        List<string> kept = null;
+        var removed = 0;
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            var key = keys[i];
+            var keep = !string.IsNullOrEmpty(key) && AlbumCatalog.FindAsset(key) == null;
+            if (keep && locators != null && locators.Count > 0)
+                keep = IsLocated(locators, key);
+
+            if (keep)
+            {
+                kept?.Add(key);
+            }
+            else
+            {
+                if (kept == null)
+                {
+                    kept = new List<string>(keys.Length - 1);
+                    for (var j = 0; j < i; j++)
+                        kept.Add(keys[j]);
+                }
+                removed++;
+            }
+        }
+
+        if (kept == null)
+            return keys;
+
+        Mod.Log?.Msg($"CA_HOTFIX_FILTERED_KEYS album={albumJsonIndex} removed={removed} kept={kept.Count}");
+        if (kept.Count == 0)
+            return Empty();
+
+        var filtered = new Il2CppStringArray(kept.Count);
+        for (var i = 0; i < kept.Count; i++)
+            filtered[i] = kept[i];
+        return filtered;
+    }
+
+    private static List<IResourceLocator> CollectLocators()
+    {
+        try
+        {
+            var raw = Addressables.ResourceLocators;
+            if (raw == null)
+                return null;
+            var enumerable = raw.TryCast<Il2CppSystem.Collections.IEnumerable>();
+            if (enumerable == null)
+                return null;
+            var enumerator = enumerable.GetEnumerator();
+            if (enumerator == null)
+                return null;
+            try
+            {
+                var list = new List<IResourceLocator>(4);
+                while (enumerator.MoveNext())
+                {
+                    var locator = enumerator.Current?.TryCast<IResourceLocator>();
+                    if (locator != null)
+                        list.Add(locator);
+                }
+                return list.Count > 0 ? list : null;
+            }
+            finally
+            {
+                enumerator.TryCast<Il2CppSystem.IDisposable>()?.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            Mod.Log?.Warning("CA_HOTFIX_LOCATOR_ENUM_FAILED " + ex.Message);
+            return null;
+        }
+    }
+
+    private static bool IsLocated(List<IResourceLocator> locators, string key)
+    {
+        try
+        {
+            var type = objectType ??= Il2CppType.Of<Il2CppSystem.Object>();
+            var boxedKey = (Il2CppSystem.Object)(Il2CppSystem.String)key;
+            for (var i = 0; i < locators.Count; i++)
+            {
+                if (locators[i].Locate(boxedKey, type, out var locations) && locations != null)
+                    return true;
+            }
+            return false;
+        }
+        catch
+        {
+            // Fail open on unexpected IL2CPP interop errors so official keys are never wrongly dropped.
+            return true;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(AssetKeyResolver), nameof(AssetKeyResolver.GetAssetKeysForAlbum))]
+internal static class SyntheticAlbumAssetKeysPatch
+{
+    private static bool Prefix(int albumJsonIndex, ref Il2CppStringArray __result)
+    {
+        if (!HotfixKeyFilter.IsSyntheticAlbum(albumJsonIndex))
+            return true;
+        __result = HotfixKeyFilter.Empty();
+        return false;
+    }
+
+    private static void Postfix(int albumJsonIndex, ref Il2CppStringArray __result)
+    {
+        if (HotfixKeyFilter.IsSyntheticAlbum(albumJsonIndex))
+            return;
+        __result = HotfixKeyFilter.Sanitize(__result, albumJsonIndex);
+    }
+}
+
+[HarmonyPatch(typeof(AssetKeyResolver), nameof(AssetKeyResolver.GetAssetKeysForMusic))]
+internal static class SyntheticMusicAssetKeysPatch
+{
+    private static bool Prefix(MusicInfo musicInfo, ref Il2CppStringArray __result)
+    {
+        if (!HotfixKeyFilter.IsSyntheticMusic(musicInfo))
+            return true;
+        __result = HotfixKeyFilter.Empty();
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(HotFixHelper), nameof(HotFixHelper.GetMusicAssetByAlbumJsonIndex))]
+internal static class LegacyHotFixAlbumAssetKeysPatch
+{
+    private static bool Prefix(int jsonIndex, ref Il2CppStringArray __result)
+    {
+        if (!HotfixKeyFilter.IsSyntheticAlbum(jsonIndex))
+            return true;
+        __result = HotfixKeyFilter.Empty();
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(HotFixHelper), nameof(HotFixHelper.GetMusicAssetKeyByMusicInfo))]
+internal static class LegacyHotFixMusicAssetKeysPatch
+{
+    private static bool Prefix(MusicInfo musicInfo, ref Il2CppStringArray __result)
+    {
+        if (!HotfixKeyFilter.IsSyntheticMusic(musicInfo))
+            return true;
+        __result = HotfixKeyFilter.Empty();
+        return false;
     }
 }

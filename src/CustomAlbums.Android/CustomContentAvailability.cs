@@ -10,7 +10,7 @@ internal static class CustomContentAvailability
     {
         if (!Mod.Ready || AlbumCatalog.Albums.Count == 0 || selected == null)
             return null;
-        var album = AlbumCatalog.Albums.FirstOrDefault(a => a.Uid == selected.uid);
+        var album = AlbumCatalog.FindByUid(selected.uid);
         return album != null && selected.music == album.AssetPrefix + "_music" && selected.noteJson == album.AssetPrefix + "_map" ? album : null;
     }
 

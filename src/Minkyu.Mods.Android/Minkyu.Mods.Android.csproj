@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AssemblyName>Minkyu.Mods.Android</AssemblyName>
+    <DefineConstants Condition="'$(MinkyuDebugMod)' == 'true'">$(DefineConstants);MINKYU_DEBUG_MOD</DefineConstants>
     <InteropDirectory Condition="'$(InteropDirectory)'==''">../../artifacts/interop-device/Il2CppAssemblies</InteropDirectory>
   </PropertyGroup>
   <ItemGroup>

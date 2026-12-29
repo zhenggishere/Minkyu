@@ -25,7 +25,7 @@ internal static class NativeSettings
     private static int sectionPage;
     private static Font nativeFont;
     private static Sprite menuIcon;
-    private static bool showing, renderPending;
+    private static bool showing, renderPending, confirmingLowSpec;
     private static Graphic welcomeInput;
     private static Transform welcomePanel;
     private static float nextWelcomeCheck;
@@ -34,9 +34,9 @@ internal static class NativeSettings
     private static float welcomeStripAlpha;
     private static bool welcomeStripInteractable, welcomeStripBlocksRaycasts;
     private static TouchScreenKeyboard keyboard;
-    private static Setting editing;
+    private static Setting editing, helpSetting;
     private const int RowsPerPage = 6;
-    private static readonly string[] Sections = { "Info+", "Info+ display", "Scoreboard Characters", "Rank Preview", "SelectiveEffects", "Fever", "Judgements", "Hit effects", "Other effects", "Stage", "Characters", "Interface", "Leaderboards", "Account", "Custom songs" };
+    private static readonly string[] Sections = { "Info+", "Info+ display", "Scoreboard Characters", "Rank Preview", "SelectiveEffects", "Fever", "Judgements", "Hit effects", "Other effects", "Stage", "Characters", "Interface", "Leaderboards", "Account", "Custom songs", "Performance" };
 
     internal static void Attach(OptionSelect instance)
     {
@@ -78,7 +78,7 @@ internal static class NativeSettings
         using var bytes = new MemoryStream();
         stream.CopyTo(bytes);
         var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-        if (!ImageConversion.LoadImage(texture, bytes.ToArray()))
+        if (!ImageConversion.LoadImage(texture, bytes.ToArray(), true))
         {
             Object.Destroy(texture);
             throw new InvalidDataException("Mod Settings icon could not be loaded");
@@ -97,6 +97,8 @@ internal static class NativeSettings
         optionsBlocksRaycasts = optionsInput.blocksRaycasts;
         optionsInput.interactable = optionsInput.blocksRaycasts = false;
         showing = true;
+        confirmingLowSpec = false;
+        helpSetting = null;
         window.SetActive(true);
         window.transform.SetAsLastSibling();
         Render();
@@ -170,6 +172,8 @@ internal static class NativeSettings
     private static void Close()
     {
         showing = false;
+        confirmingLowSpec = false;
+        helpSetting = null;
         window?.SetActive(false);
         if (optionsInput != null)
         {
@@ -179,19 +183,32 @@ internal static class NativeSettings
     }
     private static void HideUpdateNotice()
     {
-        if (Time.unscaledTime < nextUpdateNoticeCheck) return;
-        nextUpdateNoticeCheck = Time.unscaledTime + .25f;
+        if (SelectiveEffects.InBattle || Time.unscaledTime < nextUpdateNoticeCheck) return;
+        nextUpdateNoticeCheck = Time.unscaledTime + .5f;
         // The Android prefab can lack PnlNewVersionTip; find it by its object name.
         var notice = options != null ? options.transform.Find("PrefNewVersionTip(Clone)")?.gameObject : null;
-        if (notice == null) notice = GameObject.Find("PrefNewVersionTip(Clone)");
+        if (notice == null && (options == null || options.gameObject.activeInHierarchy))
+            notice = GameObject.Find("PrefNewVersionTip(Clone)");
         if (notice != null && notice.activeSelf) notice.SetActive(false);
     }
     internal static void Tick()
     {
-        FixWelcomeInput();
-        HideUpdateNotice();
+        if (!SelectiveEffects.InBattle)
+        {
+            FixWelcomeInput();
+            HideUpdateNotice();
+        }
         if (showing && (options == null || !options.gameObject.activeInHierarchy)) Close();
-        if (showing && Input.GetKeyDown(KeyCode.Escape)) Close();
+        if (showing && Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (helpSetting != null || confirmingLowSpec)
+            {
+                helpSetting = null;
+                confirmingLowSpec = false;
+                renderPending = true;
+            }
+            else Close();
+        }
         if (showing && renderPending)
         {
             renderPending = false;
@@ -208,8 +225,8 @@ internal static class NativeSettings
     }
     private static void FixWelcomeInput()
     {
-        if (Time.unscaledTime < nextWelcomeCheck) return;
-        nextWelcomeCheck = Time.unscaledTime + .25f;
+        if (SelectiveEffects.InBattle || Time.unscaledTime < nextWelcomeCheck) return;
+        nextWelcomeCheck = Time.unscaledTime + .5f;
         if (options == null && GameObject.Find("UI/Standerd/PnlNavigation") == null) return;
         if (welcomeInput == null)
         {
@@ -218,7 +235,8 @@ internal static class NativeSettings
             if (welcomeInput == null) return;
             welcomeRaycastOriginal = welcomeInput.raycastTarget;
         }
-        welcomePanel = GameObject.Find("UI/UI/PnlWelcome")?.transform;
+        if (welcomePanel == null)
+            welcomePanel = GameObject.Find("UI/UI/PnlWelcome")?.transform;
         var atTitle = welcomePanel != null && welcomePanel.gameObject.activeInHierarchy;
         // Canceled sign-in can leave an invisible login button blocking the whole screen.
         welcomeInput.raycastTarget = welcomeRaycastOriginal && atTitle && !showing;
@@ -261,6 +279,8 @@ internal static class NativeSettings
                 {
                     selectedSection = section;
                     page = 0;
+                    confirmingLowSpec = false;
+                    helpSetting = null;
                     renderPending = true;
                 });
                 generated.Remove(button);
@@ -298,6 +318,79 @@ internal static class NativeSettings
                 Close();
                 if (signedIn) PeroAccount.ChangeName();
                 else PeroAccount.Open();
+            });
+            return;
+        }
+        if (helpSetting != null)
+        {
+            var helpHeading = UiText.Create("Minkyu.HelpTitle", content.transform, titleTemplate);
+            generated.Add(helpHeading.gameObject);
+            helpHeading.text = "?  " + helpSetting.Label;
+            helpHeading.font = nativeFont;
+            helpHeading.color = new Color(1f, 0.84f, 0.31f);
+            helpHeading.fontSize = 38;
+            helpHeading.alignment = TextAnchor.MiddleLeft;
+            helpHeading.raycastTarget = false;
+            Position(helpHeading.rectTransform, new Vector2(220, 285), new Vector2(1600, 64));
+
+            var defaultLabel = helpSetting.Default is bool b ? (b ? "ON" : "OFF")
+                : helpSetting.Default is string s && s.Length == 0 ? "Empty (Default)"
+                : helpSetting.Default?.ToString() ?? "";
+            AddNotice(
+                "Minkyu.HelpMeta",
+                $"Section: {helpSetting.Section}   |   Default: {defaultLabel}",
+                new Vector2(220, 200),
+                new Vector2(1600, 52),
+                new Color(0.80f, 0.78f, 0.94f));
+
+            AddNotice(
+                "Minkyu.HelpBody",
+                helpSetting.Description ?? "",
+                new Vector2(220, 0),
+                new Vector2(1600, 310),
+                Color.white);
+
+            AddButton("Minkyu.HelpClose", "Got it", new Vector2(220, -230), new Vector2(1600, 82), () =>
+            {
+                helpSetting = null;
+                renderPending = true;
+            });
+            return;
+        }
+        if (selectedSection == "Performance" && confirmingLowSpec)
+        {
+            var confirmHeading = UiText.Create("Minkyu.LowSpecConfirmTitle", content.transform, titleTemplate);
+            generated.Add(confirmHeading.gameObject);
+            confirmHeading.text = "Enable Low-spec mode?";
+            confirmHeading.font = nativeFont;
+            confirmHeading.color = new Color(1f, 0.84f, 0.31f);
+            confirmHeading.fontSize = 38;
+            confirmHeading.alignment = TextAnchor.MiddleLeft;
+            confirmHeading.raycastTarget = false;
+            Position(confirmHeading.rectTransform, new Vector2(220, 285), new Vector2(1600, 64));
+
+            AddNotice(
+                "Minkyu.LowSpecConfirmBody",
+                "Low-spec mode intentionally disables:\n"
+                + "- Cinema background videos\n"
+                + "- Heavy battle particle effects, MSAA & shadows\n"
+                + "- Chart dialogue (when 'Hide chart dialogue in Low-spec' is ON)\n\n"
+                + "Notes, timing, charts, and audio stay 100% unchanged.\n"
+                + "If Cinema videos or effects disappear, this is NOT a bug — turn Low-spec mode OFF here anytime to restore them.",
+                new Vector2(220, 50),
+                new Vector2(1600, 340),
+                Color.white);
+
+            AddButton("Minkyu.LowSpecConfirmYes", "Confirm: Enable Low-spec mode", new Vector2(220, -190), new Vector2(1600, 82), () =>
+            {
+                Mod.Settings.Set("Performance.LowSpec", true);
+                confirmingLowSpec = false;
+                renderPending = true;
+            });
+            AddButton("Minkyu.LowSpecConfirmCancel", "Cancel", new Vector2(220, -290), new Vector2(1600, 78), () =>
+            {
+                confirmingLowSpec = false;
+                renderPending = true;
             });
             return;
         }
@@ -350,12 +443,64 @@ internal static class NativeSettings
                     }
                 });
             }
+            if (!string.IsNullOrEmpty(setting.Description))
+            {
+                var target = setting;
+                var tip = AddButton("Minkyu.Help." + setting.Key, "?", new Vector2(-651, position.y), new Vector2(76, 68), () =>
+                {
+                    helpSetting = target;
+                    renderPending = true;
+                });
+                var tipImg = tip.GetComponent<Image>();
+                if (tipImg != null) tipImg.color = new Color(.30f, .08f, .38f);
+            }
         }
         if (pages > 1)
         {
             AddButton("Minkyu.PreviousPage", "<", new Vector2(550, -390), new Vector2(120, 56), () => { page = (page + pages - 1) % pages; renderPending = true; });
             AddButton("Minkyu.NextPage", $"{page + 1} / {pages}  >", new Vector2(850, -390), new Vector2(260, 56), () => { page = (page + 1) % pages; renderPending = true; });
         }
+        if (selectedSection == "Performance")
+        {
+            var lowSpecOn = Mod.On("Performance.LowSpec");
+            AddNotice(
+                "Minkyu.LowSpecNotice",
+                lowSpecOn
+                    ? "LOW-SPEC MODE IS ON: Cinema background videos, heavy battle effects, MSAA/shadows, and chart dialogue (if enabled above) are intentionally disabled for FPS/RAM. This is NOT a bug — turn Low-spec mode OFF anytime to restore all visuals."
+                    : "Note: Turning on Low-spec mode intentionally disables Cinema background videos, heavy battle particles/effects, MSAA/shadows, and (if enabled above) chart dialogue to improve FPS and RAM on older devices. Notes and audio are unchanged.",
+                new Vector2(220, -135),
+                new Vector2(1600, 260),
+                lowSpecOn ? new Color(1f, 0.84f, 0.31f) : new Color(0.86f, 0.86f, 0.92f));
+        }
+        else if (selectedSection == "Custom songs" && Mod.On("Performance.LowSpec"))
+        {
+            var dialoguePaused = Mod.On("Performance.DisableDialogue");
+            AddNotice(
+                "Minkyu.LowSpecCustomReminder",
+                dialoguePaused
+                    ? "Notice: Low-spec mode is ON (Performance tab). Cinema background videos and chart dialogue are intentionally paused — turn Low-spec mode OFF to restore them."
+                    : "Notice: Low-spec mode is ON (Performance tab). Cinema background videos are intentionally paused — turn Low-spec mode OFF to restore them.",
+                new Vector2(220, -110),
+                new Vector2(1600, 200),
+                new Color(1f, 0.84f, 0.31f));
+        }
+    }
+    private static void AddNotice(string name, string message, Vector2 position, Vector2 size, Color color)
+    {
+        var notice = UiText.Create(name, content.transform, titleTemplate);
+        generated.Add(notice.gameObject);
+        notice.text = message;
+        notice.font = nativeFont;
+        notice.raycastTarget = false;
+        notice.color = color;
+        notice.fontSize = 26;
+        notice.resizeTextForBestFit = true;
+        notice.resizeTextMinSize = 20;
+        notice.resizeTextMaxSize = 26;
+        notice.alignment = TextAnchor.UpperLeft;
+        notice.horizontalOverflow = HorizontalWrapMode.Wrap;
+        notice.verticalOverflow = VerticalWrapMode.Truncate;
+        Position(notice.rectTransform, position, size);
     }
     private static GameObject AddButton(string name, string label, Vector2 position, Vector2 size, Action click)
     {
@@ -375,7 +520,7 @@ internal static class NativeSettings
             text.resizeTextMaxSize = 32;
             text.horizontalOverflow = HorizontalWrapMode.Wrap;
             text.verticalOverflow = VerticalWrapMode.Truncate;
-            Position(text.rectTransform, Vector2.zero, new Vector2(size.x - 40, size.y - 8));
+            Position(text.rectTransform, Vector2.zero, new Vector2(size.x <= 100 ? size.x - 16 : size.x - 40, size.y - 8));
         }
         var button = go.GetComponent<Button>();
         button.onClick = new Button.ButtonClickedEvent();
@@ -423,8 +568,17 @@ internal static class NativeSettings
                 if (!checkedNow) { toggle.SetIsOnWithoutNotify(true); return; }
                 Mod.Guard(() =>
                 {
+                    if (setting.Key == "Performance.LowSpec" && isOn && !Mod.On("Performance.LowSpec"))
+                    {
+                        foreach (var other in toggles) other.SetIsOnWithoutNotify(other != toggle);
+                        confirmingLowSpec = true;
+                        renderPending = true;
+                        return;
+                    }
                     Mod.Settings.Set(setting.Key, isOn);
                     foreach (var other in toggles) other.SetIsOnWithoutNotify(other == toggle);
+                    if (setting.Key is "Performance.LowSpec" or "Performance.DisableDialogue")
+                        renderPending = true;
                 });
             }));
         }

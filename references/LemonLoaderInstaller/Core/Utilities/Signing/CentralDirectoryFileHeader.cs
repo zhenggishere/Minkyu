@@ -8,60 +8,60 @@ namespace MelonLoader.Installer.Core.Utilities.Signing
 {
     public class CentralDirectoryFileHeader
     {
-        public static readonly int SIGNATURE = 0x02014b50;
-        public short VersionMadeBy
+        public static readonly uint SIGNATURE = 0x02014b50;
+        public ushort VersionMadeBy
         {
             get; set;
         }
-        public short VersionNeeded
+        public ushort VersionNeeded
         {
             get; set;
         }
-        public short GeneralPurposeFlag
+        public ushort GeneralPurposeFlag
         {
             get; set;
         }
-        public short CompressionMethod
+        public ushort CompressionMethod
         {
             get; set;
         }
-        public short FileLastModificationTime
+        public ushort FileLastModificationTime
         {
             get; set;
         }
-        public short FileLastModificationDate
+        public ushort FileLastModificationDate
         {
             get; set;
         }
-        public int CRC32
+        public uint CRC32
         {
             get; set;
         }
-        public int CompressedSize
+        public uint CompressedSize
         {
             get; set;
         }
-        public int UncompressedSize
+        public uint UncompressedSize
         {
             get; set;
         }
-        public short DiskNumberFileStart
+        public ushort DiskNumberFileStart
         {
             get; set;
         }
-        public short InternalFileAttributes
+        public ushort InternalFileAttributes
         {
             get; set;
         }
-        public int ExternalFileAttributes
+        public uint ExternalFileAttributes
         {
             get; set;
         }
-        public int Offset
+        public uint Offset
         {
             get; set;
         }
-        public string FileName
+        public byte[] FileName
         {
             get; set;
         }
@@ -69,59 +69,59 @@ namespace MelonLoader.Installer.Core.Utilities.Signing
         {
             get; set;
         }
-        public string FileComment
+        public byte[] FileComment
         {
             get; set;
         }
 
         public CentralDirectoryFileHeader(FileMemory memory)
         {
-            int signature = memory.ReadInt();
+            uint signature = memory.ReadUInt();
             if (signature != SIGNATURE)
                 throw new Exception("Invalid CentralDirectoryFileHeader signature " + signature.ToString("X4"));
-            VersionMadeBy = memory.ReadShort();
-            VersionNeeded = memory.ReadShort();
-            GeneralPurposeFlag = memory.ReadShort();
-            CompressionMethod = memory.ReadShort();
-            FileLastModificationTime = memory.ReadShort();
-            FileLastModificationDate = memory.ReadShort();
-            CRC32 = memory.ReadInt();
-            CompressedSize = memory.ReadInt();
-            UncompressedSize = memory.ReadInt();
-            var fileNameLength = memory.ReadShort();
-            var extraFieldLength = memory.ReadShort();
-            var fileCommentLength = memory.ReadShort();
-            DiskNumberFileStart = memory.ReadShort();
-            InternalFileAttributes = memory.ReadShort();
-            ExternalFileAttributes = memory.ReadInt();
-            Offset = memory.ReadInt();
-            FileName = memory.ReadString(fileNameLength);
+            VersionMadeBy = memory.ReadUShort();
+            VersionNeeded = memory.ReadUShort();
+            GeneralPurposeFlag = memory.ReadUShort();
+            CompressionMethod = memory.ReadUShort();
+            FileLastModificationTime = memory.ReadUShort();
+            FileLastModificationDate = memory.ReadUShort();
+            CRC32 = memory.ReadUInt();
+            CompressedSize = memory.ReadUInt();
+            UncompressedSize = memory.ReadUInt();
+            var fileNameLength = memory.ReadUShort();
+            var extraFieldLength = memory.ReadUShort();
+            var fileCommentLength = memory.ReadUShort();
+            DiskNumberFileStart = memory.ReadUShort();
+            InternalFileAttributes = memory.ReadUShort();
+            ExternalFileAttributes = memory.ReadUInt();
+            Offset = memory.ReadUInt();
+            FileName = memory.ReadBytes(fileNameLength);
             ExtraField = memory.ReadBytes(extraFieldLength);
-            FileComment = memory.ReadString(fileCommentLength);
+            FileComment = memory.ReadBytes(fileCommentLength);
         }
 
         public void Write(FileMemory memory)
         {
-            memory.WriteInt(SIGNATURE);
-            memory.WriteShort(VersionMadeBy);
-            memory.WriteShort(VersionNeeded);
-            memory.WriteShort(GeneralPurposeFlag);
-            memory.WriteShort(CompressionMethod);
-            memory.WriteShort(FileLastModificationTime);
-            memory.WriteShort(FileLastModificationDate);
-            memory.WriteInt(CRC32);
-            memory.WriteInt(CompressedSize);
-            memory.WriteInt(UncompressedSize);
-            memory.WriteShort((short)FileMemory.StringLength(FileName));
-            memory.WriteShort((short)ExtraField.Length);
-            memory.WriteShort((short)FileMemory.StringLength(FileComment));
-            memory.WriteShort(DiskNumberFileStart);
-            memory.WriteShort(InternalFileAttributes);
-            memory.WriteInt(ExternalFileAttributes);
-            memory.WriteInt(Offset);
-            memory.WriteString(FileName);
+            memory.WriteUInt(SIGNATURE);
+            memory.WriteUShort(VersionMadeBy);
+            memory.WriteUShort(VersionNeeded);
+            memory.WriteUShort(GeneralPurposeFlag);
+            memory.WriteUShort(CompressionMethod);
+            memory.WriteUShort(FileLastModificationTime);
+            memory.WriteUShort(FileLastModificationDate);
+            memory.WriteUInt(CRC32);
+            memory.WriteUInt(CompressedSize);
+            memory.WriteUInt(UncompressedSize);
+            memory.WriteUShort((ushort)FileName.Length);
+            memory.WriteUShort((ushort)ExtraField.Length);
+            memory.WriteUShort((ushort)FileComment.Length);
+            memory.WriteUShort(DiskNumberFileStart);
+            memory.WriteUShort(InternalFileAttributes);
+            memory.WriteUInt(ExternalFileAttributes);
+            memory.WriteUInt(Offset);
+            memory.WriteBytes(FileName);
             memory.WriteBytes(ExtraField);
-            memory.WriteString(FileComment);
+            memory.WriteBytes(FileComment);
         }
     }
 }

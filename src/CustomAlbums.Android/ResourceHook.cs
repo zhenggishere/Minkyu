@@ -22,6 +22,25 @@ internal static class ResourceHook
     private static extern int DobbyHook(IntPtr address, IntPtr replacement, out IntPtr trampoline);
     private static readonly Dictionary<string, Object> Cache = new(StringComparer.Ordinal);
     private static readonly Queue<(string Key, Object Asset)> AudioOrder = new();
+    private static readonly Queue<(string Key, Sprite Asset)> CoverOrder = new();
+    private const int MaxAudioClips = 3;
+    private static int BattleCoverRetention => Mod.LowSpecMode ? 4 : (SystemInfo.systemMemorySize is > 0 and <= 4500 ? 12 : 24);
+
+    internal static void TrimCoversForBattle()
+    {
+        var keep = BattleCoverRetention;
+        while (CoverOrder.Count > keep)
+        {
+            var expired = CoverOrder.Dequeue();
+            if (Cache.TryGetValue(expired.Key, out var current) && ReferenceEquals(current, expired.Asset))
+            {
+                Cache.Remove(expired.Key);
+                var tex = expired.Asset != null ? expired.Asset.texture : null;
+                if (expired.Asset != null) Object.Destroy(expired.Asset);
+                if (tex != null) Object.Destroy(tex);
+            }
+        }
+    }
     public static void PrepareLocalPlayback(AlbumRecord album)
     {
         album.CheckUnchanged();
@@ -163,7 +182,7 @@ internal static class ResourceHook
         if (asset is AudioClip)
         {
             AudioOrder.Enqueue((name, asset));
-            while (AudioOrder.Count > 4)
+            while (AudioOrder.Count > MaxAudioClips)
             {
                 var expired = AudioOrder.Dequeue();
                 if (Cache.TryGetValue(expired.Key, out var current) && ReferenceEquals(current, expired.Asset))
@@ -172,6 +191,12 @@ internal static class ResourceHook
                     Object.Destroy(expired.Asset);
                 }
             }
+        }
+        else if (asset is Sprite sprite)
+        {
+            if (sprite.texture != null)
+                sprite.texture.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+            CoverOrder.Enqueue((name, sprite));
         }
     }
 

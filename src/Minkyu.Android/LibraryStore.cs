@@ -14,23 +14,42 @@ public sealed class LibraryItem
     public string Author { get; set; } = "";
     public string Difficulty { get; set; } = "";
     public long Bytes { get; set; }
+    public string MdmcId { get; set; } = "";
 }
 
 public sealed class LibraryStore
 {
-    public const string ExpansionFileName = "main.637.com.prpr.musedash.obb";
-    public const string EmbeddedExpansionPath = "assets/" + ExpansionFileName;
+    public const string EmbeddedExpansionPath = "assets/main.637.com.prpr.musedash.obb";
     public const string GamePackage = "com.prpr.musedash";
     public const string Authority = "app.minkyu.manager.library";
     private static readonly object Gate = new();
     private static readonly object MutationGate = new();
     private readonly string root;
     private string Index => Path.Combine(root, "library.json");
+    private string ExpansionVersionPath => Path.Combine(root, "expansion.version");
     public string ObjectDirectory => Path.Combine(root, "objects");
+    public int ExpansionVersionCode
+    {
+        get
+        {
+            if (File.Exists(ExpansionVersionPath) && int.TryParse(File.ReadAllText(ExpansionVersionPath).Trim(), out var v) && v > 0)
+                return v;
+            return 637;
+        }
+    }
+    public static string ExpansionFileNameFor(int versionCode) => $"main.{versionCode}.com.prpr.musedash.obb";
+    public static string EmbeddedExpansionPathFor(int versionCode) => "assets/" + ExpansionFileNameFor(versionCode);
+    public string ExpansionFileName => ExpansionFileNameFor(ExpansionVersionCode);
     public string ExpansionPath => Path.Combine(root, ExpansionFileName);
     public string ExpansionHashPath => Path.Combine(root, "expansion.sha256");
     public string CatalogPath => Path.Combine(root, "launch-catalog.json");
     public string PreparedApk => Path.Combine(Path.GetDirectoryName(root)!, "prepared", "MuseDash-Minkyu.apk");
+
+    private void SaveExpansionVersion(int versionCode)
+    {
+        if (versionCode > 0)
+            File.WriteAllText(ExpansionVersionPath, versionCode.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
 
     public LibraryStore(Context context)
     {
@@ -60,7 +79,7 @@ public sealed class LibraryStore
         }
     }
 
-    public LibraryItem Import(Stream stream)
+    public LibraryItem Import(Stream stream, string? mdmcId = null)
     {
         lock (MutationGate)
         {
@@ -84,13 +103,21 @@ public sealed class LibraryStore
                     Id = archive.Id,
                     Name = archive.Metadata.Name,
                     Author = archive.Metadata.Author,
-                    Difficulty = string.Join(" / ", archive.Metadata.Difficulties.Where(d => archive.Charts.ContainsKey(d.Key)).Select(d => d.Value))
+                    Difficulty = string.Join(" / ", archive.Metadata.Difficulties.Where(d => archive.Charts.ContainsKey(d.Key)).Select(d => d.Value)),
+                    MdmcId = mdmcId ?? ""
                 };
             });
             item.Bytes = new FileInfo(path).Length;
+            var updatedMdmcId = !string.IsNullOrWhiteSpace(mdmcId) && string.IsNullOrWhiteSpace(item.MdmcId);
+            if (updatedMdmcId)
+                item.MdmcId = mdmcId!;
             if (!alreadyListed)
             {
                 items.Add(item);
+                Save(items);
+            }
+            else if (updatedMdmcId)
+            {
                 Save(items);
             }
             return item;
@@ -185,16 +212,64 @@ public sealed class LibraryStore
         return session;
     }
 
-    public bool ImportBundledExpansion(ZipArchive apk, Action<string> progress, CancellationToken cancellation = default, Action<int>? percent = null)
+    public static bool IsUnpackedExpansionEntry(string path)
+        => path.StartsWith("assets/aa/Android/", StringComparison.Ordinal) && path.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase);
+
+    public bool ImportBundledExpansion(ZipArchive apk, int versionCode, Action<string> progress, CancellationToken cancellation = default, Action<int>? percent = null)
     {
-        var entry = apk.GetEntry(EmbeddedExpansionPath);
+        var entry = apk.GetEntry(EmbeddedExpansionPathFor(versionCode))
+            ?? apk.Entries.FirstOrDefault(e => e.FullName.StartsWith("assets/main.", StringComparison.Ordinal) && e.FullName.EndsWith(".com.prpr.musedash.obb", StringComparison.OrdinalIgnoreCase));
         if (entry == null)
             return false;
         if (entry.Length <= 0 || entry.Length > 4L * 1024 * 1024 * 1024)
             throw new InvalidDataException("Bundled game data has an invalid size.");
+        SaveExpansionVersion(versionCode);
         using var source = entry.Open();
         ImportExpansion(source, progress, cancellation, total => percent?.Invoke((int)Math.Min(100, total * 100 / entry.Length)));
         return true;
+    }
+
+    public bool ImportUnpackedExpansion(ZipArchive apk, int versionCode, Action<string> progress, CancellationToken cancellation = default, Action<int>? percent = null)
+    {
+        if (!apk.Entries.Any(e => IsUnpackedExpansionEntry(e.FullName)))
+            return false;
+
+        SaveExpansionVersion(versionCode);
+        // This APK already embeds its unpacked Unity Addressables bundles directly under assets/aa/Android/.
+        // Keep those bundles inside the prepared APK (where Unity reads jar:file://base.apk!/assets/aa/Android/*.bundle)
+        // and create a minimal valid expansion archive so BootstrapActivity/LoadingActivity/FirstRunBootstrap proceed cleanly.
+        var targetPath = Path.Combine(root, ExpansionFileNameFor(versionCode));
+        var pending = targetPath + ".pending";
+        var pendingHash = ExpansionHashPath + ".pending";
+        try
+        {
+            using (var output = new FileStream(pending, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    using var entry = archive.CreateEntry("assets/minkyu_obb_placeholder.bundle", CompressionLevel.NoCompression).Open();
+                    entry.Write(System.Text.Encoding.ASCII.GetBytes("MINKYU_INLINE_ASSETS"));
+                }
+
+                output.Flush(true);
+                output.Position = 0;
+                File.WriteAllText(pendingHash, Convert.ToHexString(SHA256.HashData(output)).ToLowerInvariant());
+            }
+
+            cancellation.ThrowIfCancellationRequested();
+            File.Move(pending, targetPath, true);
+            File.Move(pendingHash, ExpansionHashPath, true);
+            percent?.Invoke(100);
+            progress($"Inline game assets detected (build {versionCode}); keeping bundles inside APK.");
+            return true;
+        }
+        finally
+        {
+            if (File.Exists(pending))
+                File.Delete(pending);
+            if (File.Exists(pendingHash))
+                File.Delete(pendingHash);
+        }
     }
 
     public void ImportExpansion(Stream source, Action<string> progress, CancellationToken cancellation = default, Action<long>? copied = null)

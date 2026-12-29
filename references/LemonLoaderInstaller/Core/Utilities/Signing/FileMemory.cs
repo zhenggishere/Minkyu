@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -58,12 +59,44 @@ namespace MelonLoader.Installer.Core.Utilities.Signing
             return bytes;
         }
 
+        public void CopyTo(FileMemory destination, long count)
+        {
+            if (count < 0)
+                throw new ArgumentOutOfRangeException(nameof(count));
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+            try
+            {
+                long remaining = count;
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(buffer.Length, remaining);
+                    Stream.ReadExactly(buffer, 0, toRead);
+                    destination.Stream.Write(buffer, 0, toRead);
+                    remaining -= toRead;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
         public short ReadShort()
         {
             return BitConverter.ToInt16(ReadBytes(2), 0);
         }
 
         public void WriteShort(short value)
+        {
+            WriteBytes(BitConverter.GetBytes(value));
+        }
+
+        public ushort ReadUShort()
+        {
+            return BitConverter.ToUInt16(ReadBytes(2), 0);
+        }
+
+        public void WriteUShort(ushort value)
         {
             WriteBytes(BitConverter.GetBytes(value));
         }

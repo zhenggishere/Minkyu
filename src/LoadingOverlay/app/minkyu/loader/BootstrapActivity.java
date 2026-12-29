@@ -9,8 +9,16 @@ import java.security.MessageDigest;
 
 /** Finish the expansion transfer before constructing Unity's resource system. */
 public final class BootstrapActivity extends Activity {
-    private static final String EXPANSION = "main.637.com.prpr.musedash.obb";
     private static final long LIMIT = 4L * 1024 * 1024 * 1024;
+
+    static String expansionName(android.content.Context context) {
+        try {
+            android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            long code = android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            if (code > 0) return "main." + code + ".com.prpr.musedash.obb";
+        } catch (Exception ignored) { }
+        return "main.637.com.prpr.musedash.obb";
+    }
 
     @Override protected void onCreate(Bundle state) {
         setTheme(android.R.style.Theme_Material_NoActionBar_Fullscreen);
@@ -101,7 +109,7 @@ public final class BootstrapActivity extends Activity {
         File directory = getObbDir();
         if (directory == null || (!directory.isDirectory() && !directory.mkdirs()))
             throw new IOException("Game data directory unavailable");
-        File destination = new File(directory, EXPANSION);
+        File destination = new File(directory, expansionName(this));
         String uri = getIntent().getStringExtra("minkyu.expansion");
         String sha = getIntent().getStringExtra("minkyu.expansion.sha256");
         if (uri == null || sha == null) {

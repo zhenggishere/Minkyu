@@ -260,6 +260,14 @@ public class Bms
         ["3E"] = BmsId.BossBullet2,
         ["3F"] = BmsId.BossBullet2LaneShift
     };
+    private static Dictionary<string, NoteConfigData> _cachedNoteData;
+    private static readonly string[] AllScenes =
+    {
+        "scene_01", "scene_02", "scene_03", "scene_04", "scene_05",
+        "scene_06", "scene_07", "scene_08", "scene_09", "scene_10",
+        "scene_11", "scene_12", "scene_13", "scene_14", "scene_15"
+    };
+
     public BmsInfo Info { get; set; }
     public List<RawNote> Notes { get; set; }
     public string Md5 { get; set; }
@@ -273,88 +281,65 @@ public class Bms
 
     public void InitNoteData()
     {
-        NoteData = new Dictionary<string, NoteConfigData>();
-        Span<int> sceneSpan = stackalloc int[]
+        if (_cachedNoteData is { Count: > 0 })
         {
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15
-        };
+            NoteData = _cachedNoteData;
+            return;
+        }
+        var dict = new Dictionary<string, NoteConfigData>(8192, StringComparer.Ordinal);
         foreach (var config in NoteDataMananger.instance.noteDatas)
         {
-            if (config.IsAprilFools())
-                continue;
-            if (config.IsPhase2BossGear())
+            if (config.IsAprilFools() || config.IsPhase2BossGear())
                 continue;
             var anyScene = config.IsAnyScene();
             var anyPathway = config.IsAnyPathway();
             var anySpeed = config.IsAnySpeed();
-            var speeds = new List<int>
+            var ibmsId = config.ibms_id;
+            var isHpOrMusic = anyScene && config.GetNoteType() is NoteType.Hp or NoteType.Music;
+
+            var pStart = anyPathway ? 0 : config.pathway;
+            var pEnd = anyPathway ? 1 : config.pathway;
+            var sStart = anySpeed ? 1 : config.speed;
+            var sEnd = anySpeed ? 3 : config.speed;
+
+            for (var pathway = pStart; pathway <= pEnd; pathway++)
             {
-                config.speed
-            };
-            var scenes = new List<string>
-            {
-                config.scene
-            };
-            var pathways = new List<int>
-            {
-                config.pathway
-            };
-            if (anySpeed)
-                speeds = new List<int>
+                for (var speed = sStart; speed <= sEnd; speed++)
                 {
-                    1,
-                    2,
-                    3
-                };
-            if (anyScene)
-            {
-                scenes = new List<string>();
-                foreach (var scene in sceneSpan)
-                {
-                    if (config.GetNoteType() is NoteType.Hp or NoteType.Music && scene == 8)
-                        continue;
-                    var sceneSuffix = scene.ToString().PadLeft(2, '0');
-                    scenes.Add($"scene_{sceneSuffix}");
+                    if (anyScene)
+                    {
+                        for (var si = 0; si < AllScenes.Length; si++)
+                        {
+                            if (isHpOrMusic && si == 7)
+                                continue;
+                            dict.TryAdd(GetNoteDataKey(ibmsId, pathway, speed, AllScenes[si]), config);
+                        }
+                    }
+                    else
+                    {
+                        dict.TryAdd(GetNoteDataKey(ibmsId, pathway, speed, config.scene), config);
+                    }
                 }
             }
-
-            if (anyPathway)
-                pathways = new List<int>
-                {
-                    0,
-                    1
-                };
-            foreach (var key in pathways.SelectMany(pathway => speeds.SelectMany(speed => scenes.Select(scene => GetNoteDataKey(config.ibms_id, pathway, speed, scene)))))
-                NoteData.TryAdd(key, config);
         }
+        _cachedNoteData = dict;
+        NoteData = dict;
     }
 
     public List<ProcessedNote> GetNoteData()
     {
         if (NoteData is null || NoteData.Count == 0)
             InitNoteData();
-        var processed = new List<ProcessedNote>();
+        var noteCount = Notes.Count;
+        var processed = new List<ProcessedNote>(noteCount);
         var speedAir = Info.Player;
         var speedGround = speedAir;
         var objectId = 1;
-        var consumedIndices = new HashSet<int>();
-        for (var i = 0; i < Notes.Count; i++)
+        var consumed = new bool[noteCount];
+        var scene = Info.Genre;
+        for (var i = 0; i < noteCount; i++)
         {
-            if (consumedIndices.Contains(i))
+            if (consumed[i])
                 continue;
             var note = Notes[i];
             var bmsKey = note.Value;
@@ -364,9 +349,9 @@ public class Bms
             var channel = note.Tone;
             var channelType = Channels.GetValueOrDefault(channel, ChannelType.None);
             var pathway = -1;
-            if (channelType.HasFlag(ChannelType.Air))
+            if ((channelType & ChannelType.Air) != 0)
                 pathway = 1;
-            else if (channelType.HasFlag(ChannelType.Ground) || channelType.HasFlag(ChannelType.Event))
+            else if ((channelType & (ChannelType.Ground | ChannelType.Event)) != 0)
                 pathway = 0;
             if (pathway == -1)
                 continue;
@@ -405,7 +390,6 @@ public class Bms
             }
 
             var speed = pathway == 1 ? speedAir : speedGround;
-            var scene = Info.Genre;
             if (!NoteData!.TryGetValue(GetNoteDataKey(bmsKey, pathway, speed, scene), out var configData))
                 continue;
             var time = (decimal)note.Time;
@@ -413,26 +397,23 @@ public class Bms
             var isHold = configData.GetNoteType() is NoteType.Press or NoteType.Mul;
             if (isHold)
             {
-                if (channelType.HasFlag(ChannelType.SpTapHolds))
+                if ((channelType & ChannelType.SpTapHolds) != 0)
                     holdLength = 0.001M;
                 else
-                    for (var j = i + 1; j < Notes.Count; j++)
+                    for (var j = i + 1; j < noteCount; j++)
                     {
-                        if (consumedIndices.Contains(j))
+                        if (consumed[j])
                             continue;
                         var holdEndNote = Notes[j];
-                        var holdEndTime = (decimal)holdEndNote.Time;
-                        var holdEndBmsKey = holdEndNote.Value;
-                        var holdEndChannel = holdEndNote.Tone;
-                        if (holdEndBmsKey != bmsKey || holdEndChannel != channel)
+                        if (holdEndNote.Value != bmsKey || holdEndNote.Tone != channel)
                             continue;
-                        holdLength = holdEndTime - time;
-                        consumedIndices.Add(j);
+                        holdLength = (decimal)holdEndNote.Time - time;
+                        consumed[j] = true;
                         break;
                     }
             }
 
-            processed.Add(new ProcessedNote(objectId++, time, configData.uid, holdLength, pathway, !isHold && channelType.HasFlag(ChannelType.SpBlood)));
+            processed.Add(new ProcessedNote(objectId++, time, configData.uid, holdLength, pathway, !isHold && (channelType & ChannelType.SpBlood) != 0));
         }
 
         return processed;

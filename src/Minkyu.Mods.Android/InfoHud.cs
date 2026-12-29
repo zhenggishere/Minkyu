@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Text;
 using MelonLoader;
 using Il2CppAssets.Scripts.UI.Panels;
 using UnityEngine;
@@ -14,6 +15,8 @@ internal static class InfoHud
     private static readonly Dictionary<string, Text> labels = new();
     private static readonly Dictionary<string, Vector2> offsets = new();
     private static readonly Dictionary<string, string> texts = new();
+    private static readonly Dictionary<string, string> lastRendered = new();
+    private static readonly StringBuilder renderBuffer = new(128);
     private static GameObject root;
     private static PnlBattle battle;
     private static bool loadingFonts;
@@ -22,7 +25,8 @@ internal static class InfoHud
     private static RectTransform cachedTitle;
     private static RectTransform cachedPause;
     private static Transform cachedOwner;
-    private static bool cached;
+    private static bool cached, positioned;
+    private static Vector2 lastScoreRight;
 
     internal static void LoadFonts()
     {
@@ -67,6 +71,8 @@ internal static class InfoHud
         if (root == null || battle == null) return;
         offsets.Clear();
         texts.Clear();
+        lastRendered.Clear();
+        positioned = false;
         root.SetActive(Mod.On("Info.Enabled") && Mod.Settings.Get<string>("Info.Layout") == "Info+");
         foreach (var field in InfoFields.All)
         {
@@ -93,10 +99,24 @@ internal static class InfoHud
     internal static void Position()
     {
         if (root == null || battle == null || !root.activeInHierarchy) return;
-        if (!cached || cachedOwner != battle.transform || cachedScore == null || cachedPause == null) Resolve();
+        if (!cached || cachedOwner != battle.transform || cachedScore == null || cachedPause == null)
+        {
+            Resolve();
+            positioned = false;
+        }
         var score = cachedScore;
-        var title = cachedTitle;
         var scoreBounds = Bounds(score?.rectTransform);
+        if (positioned)
+        {
+            if (Vector2.SqrMagnitude(scoreBounds.Right - lastScoreRight) > 0.25f)
+            {
+                lastScoreRight = scoreBounds.Right;
+                Place("ScoreRight", new Vector2(0, 1), new Vector2(0, .5f), scoreBounds.Right + new Vector2(18, score != null && score.rectTransform.rect.height < 1 ? -score.fontSize * .5f : 0), TextAnchor.MiddleLeft, true);
+            }
+            return;
+        }
+        lastScoreRight = scoreBounds.Right;
+        var title = cachedTitle;
         var titleBounds = Bounds(title);
         Place("ScoreRight", new Vector2(0, 1), new Vector2(0, .5f), scoreBounds.Right + new Vector2(18, score != null && score.rectTransform.rect.height < 1 ? -score.fontSize * .5f : 0), TextAnchor.MiddleLeft, true);
         Place("ScoreBelow", new Vector2(0, 1), new Vector2(0, .5f), titleBounds.Right + new Vector2(18, 0), TextAnchor.MiddleLeft, true);
@@ -105,6 +125,7 @@ internal static class InfoHud
         Place("UpperRight", new Vector2(1, 1), new Vector2(1, 1), topRight, TextAnchor.UpperRight, cachedPause != null);
         Place("LowerLeft", Vector2.zero, Vector2.zero, new Vector2(35, 45), TextAnchor.LowerLeft, false);
         Place("LowerRight", new Vector2(1, 0), new Vector2(1, 0), new Vector2(-35, 45), TextAnchor.LowerRight, false);
+        positioned = true;
     }
 
     private static void Resolve()
@@ -164,15 +185,53 @@ internal static class InfoHud
         return offset;
     }
 
+    internal static string FormatTemplate(string template, Dictionary<string, string> values)
+    {
+        renderBuffer.Clear();
+        var length = template.Length;
+        var i = 0;
+        while (i < length)
+        {
+            var c = template[i];
+            if (c == '\\' && i + 1 < length && template[i + 1] == 'n')
+            {
+                renderBuffer.Append('\n');
+                i += 2;
+                continue;
+            }
+            if (c == '{')
+            {
+                var close = template.IndexOf('}', i + 1);
+                if (close > i + 1)
+                {
+                    var key = template.Substring(i + 1, close - i - 1);
+                    if (values.TryGetValue(key, out var replacement))
+                    {
+                        renderBuffer.Append(replacement);
+                        i = close + 1;
+                        continue;
+                    }
+                }
+            }
+            renderBuffer.Append(c);
+            i++;
+        }
+        return renderBuffer.ToString();
+    }
+
     internal static void Update(Dictionary<string, string> values)
     {
         if (root == null || !root.activeInHierarchy) return;
         Position();
         foreach (var field in InfoFields.All)
         {
-            var text = textFor(field.Id);
-            foreach (var value in values) text = text.Replace("{" + value.Key + "}", value.Value, StringComparison.OrdinalIgnoreCase);
-            labels[field.Id].text = text.Replace("\\n", "\n").Trim().Trim('/').Trim();
+            var label = labels[field.Id];
+            if (!label.gameObject.activeSelf) continue;
+            var rendered = FormatTemplate(textFor(field.Id), values).Trim().Trim('/').Trim();
+            if (lastRendered.TryGetValue(field.Id, out var prev) && string.Equals(prev, rendered, StringComparison.Ordinal))
+                continue;
+            lastRendered[field.Id] = rendered;
+            label.text = rendered;
         }
     }
 
@@ -198,10 +257,12 @@ internal static class InfoHud
         labels.Clear();
         offsets.Clear();
         texts.Clear();
+        lastRendered.Clear();
         cachedScore = null;
         cachedTitle = null;
         cachedPause = null;
         cachedOwner = null;
         cached = false;
+        positioned = false;
     }
 }

@@ -26,6 +26,7 @@ internal static class BmsLoader
     private static Decimal _delay;
     private static readonly Logger Logger = new(nameof(BmsLoader));
     private static readonly Dictionary<string, float> StartDelayCache = new();
+    private static readonly Dictionary<string, Decimal> PrefabDelayCache = new(StringComparer.Ordinal);
     private static readonly Dictionary<(string scene, string animation), float> AnimationDurationCache = new();
     internal static StageInfo TransmuteData(Bms bms)
     {
@@ -277,7 +278,7 @@ internal static class BmsLoader
         var scene = bms.Info.Genre;
         var sceneIndex = int.Parse(scene.Split('_')[1], System.Globalization.CultureInfo.InvariantCulture);
         var sceneInfo = Singleton<StageBattleComponent>.instance.sceneInfo;
-        var delayCache = new Dictionary<string, Decimal>();
+        var delayCache = PrefabDelayCache;
         for (var i = 0; i < MusicDataManager.Data.Count; i++)
         {
             var mData = MusicDataManager.Data[i];
@@ -289,24 +290,29 @@ internal static class BmsLoader
                 var prefabName = mData.noteData.prefab_name;
                 if (!string.IsNullOrEmpty(prefabName))
                 {
-                    if (type != NoteType.Hp && type != NoteType.Music)
+                    if (type != NoteType.Hp && type != NoteType.Music && prefabName.Length >= 2)
                     {
-                        var prefix = prefabName[..2];
-                        if (prefix is not "00" and not "em" and not "bo")
-                            prefabName = prefabName.Remove(0, 2).Insert(0, $"{sceneIndex:D2}");
+                        var prefix = prefabName.AsSpan(0, 2);
+                        if (!prefix.SequenceEqual("00") && !prefix.SequenceEqual("em") && !prefix.SequenceEqual("bo"))
+                            prefabName = string.Concat(sceneIndex.ToString("D2", System.Globalization.CultureInfo.InvariantCulture), prefabName.AsSpan(2));
                     }
 
-                    if (!delayCache.ContainsKey(prefabName))
+                    if (!delayCache.TryGetValue(prefabName, out var delay))
                     {
                         var gameObject = ResourcesManager.instance.LoadFromName<GameObject>(prefabName);
                         if (gameObject != null)
                         {
                             var spineActionController = gameObject.GetComponent<SpineActionController>();
-                            delayCache[prefabName] = (Decimal)spineActionController.startDelay;
+                            if (spineActionController != null)
+                            {
+                                delay = (Decimal)spineActionController.startDelay;
+                                delayCache[prefabName] = delay;
+                                mData.dt = delay;
+                                MusicDataManager.Set(i, mData);
+                            }
                         }
                     }
-
-                    if (delayCache.TryGetValue(prefabName, out var delay))
+                    else
                     {
                         mData.dt = delay;
                         MusicDataManager.Set(i, mData);
@@ -329,7 +335,8 @@ internal static class BmsLoader
             var mData = MusicDataManager.Data[i];
             mData.doubleIdx = -1;
             MusicDataManager.Set(i, mData);
-            if (mData.noteData.GetNoteType() != NoteType.Monster && mData.noteData.GetNoteType() != NoteType.Hide)
+            var noteType = mData.noteData.GetNoteType();
+            if (noteType != NoteType.Monster && noteType != NoteType.Hide)
                 continue;
             if (geminiCache.TryGetValue(mData.tick, out var geminiList))
             {

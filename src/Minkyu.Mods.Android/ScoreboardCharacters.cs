@@ -35,7 +35,7 @@ internal static class ScoreboardCharacters
             var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             try
             {
-                if (!ImageConversion.LoadImage(texture, bytes.ToArray())) throw new InvalidDataException("Scoreboard sprites unavailable");
+                if (!ImageConversion.LoadImage(texture, bytes.ToArray(), true)) throw new InvalidDataException("Scoreboard sprites unavailable");
                 texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
                 spritesheet = texture;
             }

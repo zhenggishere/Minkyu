@@ -20,27 +20,50 @@ public sealed class Mod : MelonMod
             if (File.Exists(path)) File.Move(path, path + ".rejected-" + DateTime.UtcNow.Ticks);
             Settings = new ModSettings(path);
         }
-        CustomAlbums.Android.Mod.DialogueEnabled = On("Media.Dialogue");
+        SyncPerformanceSettings();
+        ChartVideo.RefreshSettings();
         Settings.Changed += () =>
         {
-            CustomAlbums.Android.Mod.DialogueEnabled = On("Media.Dialogue");
+            SyncPerformanceSettings();
+            Guard(ChartVideo.RefreshSettings);
             Guard(InfoOverlay.RefreshSettings);
             Guard(ScoreboardCharacters.RefreshSettings);
             Guard(CustomLeaderboards.RefreshSettings);
         };
         Log.Msg("Minkyu settings loaded");
     }
+    private static void SyncPerformanceSettings()
+    {
+        var lowSpec = On("Performance.LowSpec");
+        CustomAlbums.Android.Mod.LowSpecMode = lowSpec;
+        CustomAlbums.Android.Mod.DialogueEnabled = On("Media.Dialogue") && !(lowSpec && On("Performance.DisableDialogue"));
+    }
     public override void OnUpdate()
     {
-        Guard(NativeSettings.Tick);
+        if (!SelectiveEffects.InBattle)
+        {
+            Guard(NativeSettings.Tick);
+            Guard(CustomLeaderboards.Tick);
+            Guard(ScoreboardCharacters.Tick);
+            Guard(ScoreboardLoadout.Tick);
+            Guard(RandomSelection.Tick);
+        }
         InfoOverlay.Tick();
-        Guard(CustomLeaderboards.Tick);
-        Guard(ScoreboardCharacters.Tick);
-        Guard(ScoreboardLoadout.Tick);
-        Guard(RandomSelection.Tick);
         Guard(ChartVideo.Tick);
     }
-    internal static bool On(string key) => Settings?.Get<bool>(key) == true;
+    internal static bool DiagnosticLogging
+    {
+        get
+        {
+#if MINKYU_DEBUG_MOD
+            return true;
+#else
+            return CustomAlbums.Android.Mod.DiagnosticLogging;
+#endif
+        }
+    }
+
+    internal static bool On(string key) => Settings?.GetBool(key) == true;
     internal static void Guard(Action action)
     {
         try { action(); }

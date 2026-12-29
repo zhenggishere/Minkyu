@@ -47,7 +47,7 @@ internal static class AchievementIsolationHook
         try
         {
             var uid = Mod.Ready ? GlobalDataBase.dbBattleStage?.musicUid : null;
-            skip = Mod.Ready && uid != null && AlbumCatalog.Albums.Any(album => album.Uid == uid);
+            skip = Mod.Ready && uid != null && AlbumCatalog.FindByUid(uid) != null;
             if (skip)
                 Mod.Log?.Msg("CA_CUSTOM_ACHIEVEMENT_ISOLATED uid=" + uid);
         }

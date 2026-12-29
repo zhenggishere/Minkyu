@@ -17,7 +17,7 @@ internal static class AudioAssets
             name = "Minkyu.SectionIcon",
             hideFlags = HideFlags.DontUnloadUnusedAsset
         };
-        if (!ImageConversion.LoadImage(texture, memory.ToArray()))
+        if (!ImageConversion.LoadImage(texture, memory.ToArray(), true))
         {
             UnityEngine.Object.Destroy(texture);
             throw new InvalidDataException("Unity rejected section icon");
@@ -129,7 +129,7 @@ internal static class AudioAssets
                 var height = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20, 4));
                 if (width == 0 || height == 0 || width > 4096 || height > 4096)
                     throw new InvalidDataException("Artwork dimensions exceed 4096x4096");
-                if (!ImageConversion.LoadImage(texture, bytes))
+                if (!ImageConversion.LoadImage(texture, bytes, true))
                 {
                     throw new InvalidDataException("Unity rejected artwork");
                 }

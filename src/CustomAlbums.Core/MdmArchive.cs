@@ -18,13 +18,22 @@ namespace CustomAlbums.Core
         private readonly Dictionary<string, ZipArchiveEntry> entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
         private readonly Dictionary<string, uint> crc32 = new Dictionary<string, uint>(StringComparer.Ordinal);
         private bool disposed;
-        private MdmArchive(FileStream stream, MdmReadOptions options, bool coverOnly = false)
+        private MdmArchive(FileStream stream, MdmReadOptions options, bool coverOnly = false, string? verifiedSha256 = null)
         {
             this.options = options;
             if (!coverOnly)
             {
-                using (var sha = SHA256.Create())
-                    Id = BmsParser.Hex(sha.ComputeHash(stream));
+                if (verifiedSha256 != null)
+                {
+                    if (verifiedSha256.Length != 64 || !verifiedSha256.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                        throw new InvalidDataException("Invalid pre-verified SHA-256 identifier.");
+                    Id = verifiedSha256;
+                }
+                else
+                {
+                    using (var sha = SHA256.Create())
+                        Id = BmsParser.Hex(sha.ComputeHash(stream));
+                }
             }
             var checksums = ValidateCentralDirectory(stream, options);
             stream.Position = 0;
@@ -111,16 +120,23 @@ namespace CustomAlbums.Core
         public string? DemoEntry { get; }
         public string? CoverEntry { get; }
 
-        public static MdmArchive Open(string path, MdmReadOptions? options = null) => Open(path, options, false);
+        public static MdmArchive Open(string path, MdmReadOptions? options = null) => Open(path, options, false, null);
+
+        public static MdmArchive OpenVerified(string path, string verifiedSha256, MdmReadOptions? options = null)
+        {
+            if (string.IsNullOrEmpty(verifiedSha256))
+                throw new ArgumentException("Verified SHA-256 is required.", nameof(verifiedSha256));
+            return Open(path, options, false, verifiedSha256.ToLowerInvariant());
+        }
 
         public static byte[]? ReadCover(string path, int maxBytes, CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
-            using (var archive = Open(path, null, true))
+            using (var archive = Open(path, null, true, null))
                 return archive.CoverEntry == null ? null : archive.ReadAssetBytes(archive.CoverEntry, maxBytes, cancellation);
         }
 
-        private static MdmArchive Open(string path, MdmReadOptions? options, bool coverOnly)
+        private static MdmArchive Open(string path, MdmReadOptions? options, bool coverOnly, string? verifiedSha256)
         {
             var snapshot = (options ?? new MdmReadOptions()).Snapshot();
             var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -128,7 +144,7 @@ namespace CustomAlbums.Core
             {
                 if (stream.Length > snapshot.MaxArchiveBytes)
                     throw new InvalidDataException("Archive exceeds compressed size limit.");
-                return new MdmArchive(stream, snapshot, coverOnly);
+                return new MdmArchive(stream, snapshot, coverOnly, verifiedSha256);
             }
             catch
             {
@@ -292,6 +308,7 @@ namespace CustomAlbums.Core
                 LevelDesigner = Read("levelDesigner"),
                 Bpm = Read("bpm", "0"),
                 Scene = Read("scene", "scene_01"),
+                SceneEgg = Read("sceneEgg", "none"),
                 HiddenDifficulty = Read("hideBmsDifficulty", "0"),
                 HiddenMode = Read("hideBmsMode", "CLICK"),
                 HiddenMessage = Read("hideBmsMessage"),

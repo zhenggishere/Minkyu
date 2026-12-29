@@ -39,10 +39,15 @@ internal static class AlbumCatalog
 {
     internal const string AssetStem = "album_android_";
     private static readonly Dictionary<string, AlbumRecord> byHash = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, AlbumRecord> byUid = new(StringComparer.Ordinal);
     public const string AlbumJson = "ALBUM1000";
+    public const int AlbumJsonIndex = 1000;
     public const string PackageUid = "music_package_999";
     public static readonly List<AlbumRecord> Albums = new();
     public static string Root { get; private set; }
+
+    public static AlbumRecord FindByUid(string uid)
+        => !string.IsNullOrEmpty(uid) && byUid.TryGetValue(uid, out var album) ? album : null;
 
     public static void Load()
     {
@@ -51,7 +56,7 @@ internal static class AlbumCatalog
         Directory.CreateDirectory(inbox);
         var options = new MdmReadOptions { KeepRawChartBytes = false };
         var library = new AlbumLibrary(System.IO.Path.Combine(Root, "Library"), options);
-        var managedPaths = MinkyuLibraryBridge.Load(Root);
+        var managedPaths = MinkyuLibraryBridge.Load(Root, out var verifiedIds);
         foreach (var file in Directory.EnumerateFiles(inbox, "*.mdm"))
         {
             try
@@ -69,29 +74,69 @@ internal static class AlbumCatalog
         var index = File.Exists(indexPath) ? JsonConvert.DeserializeObject<Dictionary<string, int>>(File.ReadAllText(indexPath)) ?? new() : new Dictionary<string, int>();
         var next = index.Count == 0 ? 0 : checked(index.Values.Max() + 1);
         byHash.Clear();
+        byUid.Clear();
         foreach (var album in Albums) album.Archive.Dispose();
         Albums.Clear();
-        foreach (var file in library.EnumeratePaths().Concat(managedPaths).OrderBy(x => x, StringComparer.Ordinal))
+
+        var orderedPaths = library.EnumeratePaths().Concat(managedPaths).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var opened = new (string Path, MdmArchive Archive, long Length, DateTime Modified, string Error)[orderedPaths.Length];
+
+        void OpenAt(int i)
         {
-            MdmArchive archive = null;
+            var file = orderedPaths[i];
             try
             {
-                archive = MdmArchive.Open(file, options);
-                if (byHash.ContainsKey(archive.Id)) continue;
-                if (!index.TryGetValue(archive.Id, out var id))
-                    index[archive.Id] = id = next++;
                 var source = new FileInfo(file);
-                var album = new AlbumRecord { Path = file, Archive = archive, SourceLength = source.Length, SourceModified = source.LastWriteTimeUtc,
-                    Id = archive.Id, Index = id, Metadata = archive.Metadata, Charts = archive.Charts };
-                byHash.Add(archive.Id, album);
-                Albums.Add(album);
-                archive = null; // AlbumRecord owns the archive.
+                var archive = verifiedIds.TryGetValue(file, out var verifiedSha)
+                    ? MdmArchive.OpenVerified(file, verifiedSha, options)
+                    : MdmArchive.Open(file, options);
+                opened[i] = (file, archive, source.Length, source.LastWriteTimeUtc, null);
             }
             catch (Exception ex)
             {
-                Mod.Log.Error("Library entry rejected: " + ex.Message);
+                opened[i] = (file, null, 0, default, ex.Message);
             }
-            finally { archive?.Dispose(); }
+        }
+
+        if (orderedPaths.Length >= 2)
+        {
+            Parallel.For(0, orderedPaths.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) }, OpenAt);
+        }
+        else if (orderedPaths.Length == 1)
+        {
+            OpenAt(0);
+        }
+
+        for (var i = 0; i < opened.Length; i++)
+        {
+            var entry = opened[i];
+            if (entry.Archive == null)
+            {
+                if (entry.Error != null) Mod.Log.Error("Library entry rejected: " + entry.Error);
+                continue;
+            }
+            var archive = entry.Archive;
+            if (byHash.ContainsKey(archive.Id))
+            {
+                archive.Dispose();
+                continue;
+            }
+            if (!index.TryGetValue(archive.Id, out var id))
+                index[archive.Id] = id = next++;
+            var album = new AlbumRecord
+            {
+                Path = entry.Path,
+                Archive = archive,
+                SourceLength = entry.Length,
+                SourceModified = entry.Modified,
+                Id = archive.Id,
+                Index = id,
+                Metadata = archive.Metadata,
+                Charts = archive.Charts
+            };
+            byHash.Add(archive.Id, album);
+            byUid[album.Uid] = album;
+            Albums.Add(album);
         }
 
         var temporary = indexPath + ".pending";

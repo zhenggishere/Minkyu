@@ -25,7 +25,7 @@ namespace CustomAlbums.Core
             if (!archive.Assets.Any(a => a.Name == "cinema.json")) return null;
             var json = ChartMedia.ReadObject(archive.ReadAssetBytes("cinema.json", 65536));
             var name = json.Value<string>("file_name");
-            var opacity = json.Value<float?>("opacity") ?? 0;
+            var opacity = json.Value<float?>("opacity") ?? 1f;
             if (string.IsNullOrEmpty(name) || !name!.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
                 !archive.Assets.Any(a => a.Name == name) || float.IsNaN(opacity) || float.IsInfinity(opacity) || opacity < 0 || opacity > 1)
                 throw new InvalidDataException("Invalid cinema.json video or opacity");
@@ -55,18 +55,32 @@ namespace CustomAlbums.Core
         {
             var name = "map" + difficulty + ".talk";
             if (!archive.Assets.Any(a => a.Name == name)) return null;
-            var data = ReadObject(archive.ReadAssetBytes(name, 4 * 1024 * 1024));
+            var data = ReadObject(archive.ReadAssetBytes(name, 32 * 1024 * 1024));
             var version = data.Value<int?>("version") ?? 1;
             if (version != 1 && version != 2) throw new InvalidDataException("Unsupported talk file version");
             foreach (var property in data.Properties().Where(p => p.Name != "version"))
             {
-                if (property.Value is not JArray events || events.Count > 20000)
+                if (property.Value is not JArray events || events.Count > 50000)
                     throw new InvalidDataException("Invalid dialogue events");
                 foreach (var item in events)
                 {
-                    if (item is not JObject entry || entry.Value<string>("text")?.Length > 16384 ||
-                        !decimal.TryParse(entry["time"]?.ToString(), System.Globalization.NumberStyles.Float,
-                            System.Globalization.CultureInfo.InvariantCulture, out var time) || time < 0 || time > 86400)
+                    if (item is not JObject entry || entry.Value<string>("text")?.Length > 262144)
+                        throw new InvalidDataException("Invalid dialogue event");
+                    var timeToken = entry["time"];
+                    decimal time;
+                    if (timeToken is JValue jv && (jv.Type == JTokenType.Float || jv.Type == JTokenType.Integer))
+                    {
+                        time = Convert.ToDecimal(jv.Value, System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                    else if (timeToken == null || !decimal.TryParse(
+                        timeToken.Type == JTokenType.String ? timeToken.Value<string>() : timeToken.ToString(),
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out time))
+                    {
+                        throw new InvalidDataException("Invalid dialogue event");
+                    }
+                    if (time < 0 || time > 86400)
                         throw new InvalidDataException("Invalid dialogue event");
                 }
             }

@@ -6,15 +6,20 @@ namespace CustomAlbums.Android;
 public sealed class Mod : MelonMod
 {
     public static bool DialogueEnabled { get; set; }
+    public static bool LowSpecMode { get; set; }
+    public static bool DiagnosticLogging { get; internal set; }
 
-    public static string GetAlbumPath(string uid) => AlbumCatalog.Albums.FirstOrDefault(a => a.Uid == uid)?.Path;
+    public static string GetAlbumPath(string uid) => AlbumCatalog.FindByUid(uid)?.Path;
 
     public static T ReadAlbum<T>(string uid, Func<CustomAlbums.Core.MdmArchive, T> reader)
     {
-        var album = AlbumCatalog.Albums.FirstOrDefault(a => a.Uid == uid)
+        var album = AlbumCatalog.FindByUid(uid)
             ?? throw new FileNotFoundException("Custom album unavailable");
-        using var archive = CustomAlbums.Core.MdmArchive.Open(album.Path);
-        return reader(archive);
+        lock (album.Archive)
+        {
+            album.CheckUnchanged();
+            return reader(album.Archive);
+        }
     }
 
     public static byte[] ReadAlbumAsset(string uid, string name, int maxBytes) => ReadAlbum(uid, archive => archive.ReadAssetBytes(name, maxBytes));
@@ -23,7 +28,7 @@ public sealed class Mod : MelonMod
 
     public static string GetChartHash(string uid, int difficulty)
     {
-        var album = AlbumCatalog.Albums.FirstOrDefault(a => a.Uid == uid);
+        var album = AlbumCatalog.FindByUid(uid);
         return album != null && album.Charts.TryGetValue(difficulty, out var chart) ? chart.Md5 : null;
     }
 
@@ -33,6 +38,11 @@ public sealed class Mod : MelonMod
     public override void OnSceneWasLoaded(int buildIndex, string sceneName)
     {
         if (!Ready) return;
+        if (string.Equals(sceneName, "GameMain", StringComparison.Ordinal))
+        {
+            try { ResourceHook.TrimCoversForBattle(); }
+            catch (Exception ex) { LoggerInstance.Warning("CA_COVER_TRIM " + ex.Message); }
+        }
         UnityEngine.AndroidJavaClass unity = null, overlay = null;
         UnityEngine.AndroidJavaObject activity = null;
         try

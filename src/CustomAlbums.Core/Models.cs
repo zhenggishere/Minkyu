@@ -33,6 +33,7 @@ namespace CustomAlbums.Core
         public string LevelDesigner { get; internal set; } = "";
         public string Bpm { get; internal set; } = "0";
         public string Scene { get; internal set; } = "scene_01";
+        public string SceneEgg { get; internal set; } = "none";
         public IReadOnlyDictionary<int, string> Difficulties { get; internal set; } = new Dictionary<int, string>();
         public IReadOnlyDictionary<int, string> LevelDesigners { get; internal set; } = new Dictionary<int, string>();
         public IReadOnlyList<string> SearchTags { get; internal set; } = new string[0];
