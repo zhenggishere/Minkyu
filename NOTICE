@@ -64,3 +64,6 @@ No license file was present in that revision. Its source and binaries are not bu
 Cinema Android follows MDMods/Cinema, commit 335ead752caf61b4658dd5e643c999565127eb26.
 Source: https://github.com/MDMods/Cinema
 License: licenses/Cinema-MIT.txt
+
+MDMC chart browsing, chart downloads, and leaderboards use the MDMC web API and CDN.
+Service: https://mdmc.moe (https://api.mdmc.moe/v3, https://cdn.mdmc.moe/charts)

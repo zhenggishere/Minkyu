@@ -14,7 +14,7 @@ Mod Settings is under Options in Muse Dash. It includes Info+, Scoreboard Charac
 ## Requirements
 
 - Android 7.0+ (ARM64)
-- A standalone Muse Dash 6.9.0 APK
+- A standalone Muse Dash 6.9.0 or 6.10.0 APK
 
 ## Notes
 
@@ -25,6 +25,7 @@ Mod Settings is under Options in Muse Dash. It includes Info+, Scoreboard Charac
 - Use Pero login under Mod Settings > Account. Google and Facebook login aren't working.
 
 For bugs, Comment me on my youtube channel: [Zhengishere](https://www.youtube.com/@Zhengisme)
+
 ## Screenshots
 
 ![](docs/screenshots/1.jpg)
@@ -50,6 +51,6 @@ See [build instructions](docs/build.md).
 - [SelectiveEffects](https://github.com/MDMods/SelectiveEffects)
 - [Cinema](https://github.com/MDMods/Cinema)
 - [MDMC](https://mdmc.moe) (`api.mdmc.moe/v3`, `cdn.mdmc.moe/charts`): custom chart browser, downloads, and leaderboards
-- Original project: [Minkyu](https://github.com/ashleyyyww/Minkyu)
+- Original project: [ashleyyyww/Minkyu](https://github.com/ashleyyyww/Minkyu)
 
 Licensed under [GPL-3.0](LICENSE). Other credits and licenses are in [NOTICE](NOTICE).
