@@ -51,6 +51,6 @@ See [build instructions](docs/build.md).
 - [SelectiveEffects](https://github.com/MDMods/SelectiveEffects)
 - [Cinema](https://github.com/MDMods/Cinema)
 - [MDMC](https://mdmc.moe): custom chart leaderboards
-- Original project: ashleyyyww/Minkyu
+- Original project: [https://github.com/ashleyyyww/Minkyu](https://github.com/ashleyyyww/Minkyu)
 
 Licensed under [GPL-3.0](LICENSE). Other credits and licenses are in [NOTICE](NOTICE).
