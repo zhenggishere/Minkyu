@@ -1,6 +1,7 @@
 using HarmonyLib;
 using Il2CppAssets.Scripts.Database;
 using Il2CppHelper;
+using Il2CppHotfixSystem.Bridge;
 using Il2CppHotfixSystem.Core;
 using Il2CppHotfixSystem.Resolver;
 using Il2CppInterop.Runtime;
@@ -117,6 +118,51 @@ internal static class LocalTrackDownload
         }
         finally { Release(decoded); }
     }
+    internal static IEnumerator DecodeAndInvoke(AlbumRecord album, System.Threading.Tasks.Task<AudioAssets.DecodedAudio> decoded, Il2CppSystem.Action onComplete)
+    {
+        while (!decoded.IsCompleted) yield return null;
+        try
+        {
+            ResourceHook.CompletePlayback(album, decoded.GetAwaiter().GetResult());
+            onComplete?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Mod.Log.Error("CA_LOCAL_TRACK_PREPARATION_FAILED uid=" + album.Uid + " " + ex);
+        }
+        finally { Release(decoded); }
+    }
+}
+
+[HarmonyPatch(typeof(HotfixBridgeManager), nameof(HotfixBridgeManager.StartSingleTrackDownloadAsync))]
+internal static class LocalTrackBridgeDownload
+{
+    private static bool Prefix(MusicInfo musicInfo, Il2CppSystem.Action onComplete)
+    {
+        var album = CustomContentAvailability.Match(musicInfo);
+        if (album == null)
+            return true;
+        try
+        {
+            album.CheckUnchanged();
+            if (ResourceHook.HasMusic(album))
+            {
+                ResourceHook.PrepareLocalPlayback(album);
+                onComplete?.Invoke();
+            }
+            else
+            {
+                var decoded = LocalTrackDownload.Decode(album, requested: true);
+                MelonCoroutines.Start(LocalTrackDownload.DecodeAndInvoke(album, decoded, onComplete));
+            }
+        }
+        catch (Exception ex)
+        {
+            Mod.Log.Error("CA_LOCAL_TRACK_PREPARATION_FAILED uid=" + album.Uid + " " + ex);
+        }
+
+        return false;
+    }
 }
 
 [HarmonyPatch(typeof(Il2Cpp.PnlPreparation), nameof(Il2Cpp.PnlPreparation.OnEnable))]
@@ -146,7 +192,7 @@ internal static class CustomAudioStart
         waiting = attempt;
         waitingPanel = __instance;
         waitingAlbum = album;
-        MelonCoroutines.Start(WaitForAudio(__instance, album, LocalTrackDownload.Decode(album, requested: false), attempt));
+        MelonCoroutines.Start(WaitForAudio(__instance, album, LocalTrackDownload.Decode(album, requested: true), attempt));
         return false;
     }
 

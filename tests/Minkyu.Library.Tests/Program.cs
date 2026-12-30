@@ -64,7 +64,7 @@ Test("bundled 6.9.0 OBB imports without a separate file", () =>
     apkBytes.Position = 0;
     using var source = new ZipArchive(apkBytes, ZipArchiveMode.Read);
     var store = Store("bundled");
-    Assert(store.ImportBundledExpansion(source, _ => { }), "Bundled OBB not detected.");
+    Assert(store.ImportBundledExpansion(source, 637, _ => { }), "Bundled OBB not detected.");
     Assert(File.ReadAllBytes(store.ExpansionPath).SequenceEqual(obbBytes.ToArray()), "OBB contents changed.");
     Assert(File.ReadAllText(store.ExpansionHashPath) == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(obbBytes.ToArray())).ToLowerInvariant(), "Expansion hash differs from the imported file.");
     Assert(Path.GetFileName(store.ExpansionPath) == "main.637.com.prpr.musedash.obb", "Incorrect build name.");
@@ -75,7 +75,7 @@ Test("APK without bundled data requests external data", () =>
     using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true)) { }
     memory.Position = 0;
     using var source = new ZipArchive(memory, ZipArchiveMode.Read);
-    Assert(!Store("external").ImportBundledExpansion(source, _ => { }), "Missing OBB reported as imported.");
+    Assert(!Store("external").ImportBundledExpansion(source, 637, _ => { }), "Missing OBB reported as imported.");
 });
 Test("cancelled expansion import leaves no partial data", () =>
 {
@@ -234,6 +234,41 @@ Test("old disabled songs migrate to ordinary library songs", () =>
     store.Save(store.Read());
     var migrated = File.ReadAllText(index);
     Assert(!migrated.Contains("Enabled") && !migrated.Contains("Collection"), "Removed fields still saved.");
+});
+Test("pending sync diff detects unsynced additions, removals, and synced state", () =>
+{
+    var store = Store("sync-diff");
+    var emptyDiff = store.GetPendingSyncDiff();
+    Assert(!emptyDiff.HasChanges && emptyDiff.NeverSynced && emptyDiff.AddedCount == 0 && emptyDiff.RemovedCount == 0, "Empty unsynced library should not report changes.");
+
+    using (var s1 = new MemoryStream(Chart("Song One")))
+        store.Import(s1);
+    var firstAdd = store.GetPendingSyncDiff();
+    Assert(firstAdd.HasChanges && firstAdd.NeverSynced && firstAdd.AddedCount == 1 && firstAdd.RemovedCount == 0, "First added song should be reported as unsynced.");
+
+    store.CreateCatalog();
+    var afterSync = store.GetPendingSyncDiff();
+    Assert(!afterSync.HasChanges && !afterSync.NeverSynced && afterSync.AddedCount == 0 && afterSync.RemovedCount == 0, "Library should have no pending changes immediately after CreateCatalog.");
+
+    LibraryItem second;
+    using (var s2 = new MemoryStream(Chart("Song Two")))
+        second = store.Import(s2);
+    var secondAdd = store.GetPendingSyncDiff();
+    Assert(secondAdd.HasChanges && !secondAdd.NeverSynced && secondAdd.AddedCount == 1 && secondAdd.RemovedCount == 0, "Second added song should report AddedCount=1.");
+
+    var first = store.Read().First(i => i.Id != second.Id);
+    store.Remove(first.Id);
+    var mixed = store.GetPendingSyncDiff();
+    Assert(mixed.HasChanges && mixed.AddedCount == 1 && mixed.RemovedCount == 1, "Adding one and removing one should report AddedCount=1, RemovedCount=1.");
+
+    store.CreateCatalog();
+    store.Remove(second.Id);
+    var cleared = store.GetPendingSyncDiff();
+    Assert(cleared.HasChanges && cleared.AddedCount == 0 && cleared.RemovedCount == 1, "Clearing library after sync should report RemovedCount=1.");
+
+    File.WriteAllText(store.CatalogPath, "{bad json");
+    var corrupt = store.GetPendingSyncDiff();
+    Assert(!corrupt.HasChanges && corrupt.NeverSynced, "Corrupt catalog with 0 songs should fail safely.");
 });
 }
 finally

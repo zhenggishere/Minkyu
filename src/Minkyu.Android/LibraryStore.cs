@@ -1,6 +1,7 @@
 using Android.Content;
 using CustomAlbums.Core;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using Path = System.IO.Path;
@@ -193,6 +194,56 @@ public sealed class LibraryStore
         => MdmArchive.ReadCover(ChartPath(item.Id), 32 * 1024 * 1024, cancellation);
 
     public string CreateCatalog() => CreateCatalog(out _);
+
+    public readonly record struct SyncDiff(int AddedCount, int RemovedCount, bool NeverSynced)
+    {
+        public bool HasChanges => AddedCount > 0 || RemovedCount > 0;
+    }
+
+    public SyncDiff GetPendingSyncDiff(IReadOnlyList<LibraryItem>? currentItems = null)
+    {
+        var items = currentItems ?? Read();
+        if (!File.Exists(CatalogPath))
+            return new SyncDiff(items.Count, 0, NeverSynced: true);
+
+        try
+        {
+            var json = JObject.Parse(File.ReadAllText(CatalogPath));
+            if (json["albums"] is not JArray albums)
+                return new SyncDiff(items.Count, 0, NeverSynced: true);
+
+            var syncedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var token in albums)
+            {
+                var id = token is JObject entry ? entry.Value<string>("id") : null;
+                if (!string.IsNullOrWhiteSpace(id))
+                    syncedIds.Add(id);
+            }
+
+            var currentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Id))
+                    currentIds.Add(item.Id);
+            }
+
+            var added = 0;
+            foreach (var id in currentIds)
+                if (!syncedIds.Contains(id))
+                    added++;
+
+            var removed = 0;
+            foreach (var id in syncedIds)
+                if (!currentIds.Contains(id))
+                    removed++;
+
+            return new SyncDiff(added, removed, NeverSynced: false);
+        }
+        catch
+        {
+            return new SyncDiff(items.Count, 0, NeverSynced: true);
+        }
+    }
 
     public string CreateCatalog(out List<LibraryItem> items)
     {

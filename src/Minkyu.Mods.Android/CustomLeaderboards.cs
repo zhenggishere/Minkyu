@@ -59,7 +59,7 @@ internal static class CustomLeaderboards
         requestedHash = hash;
         request = UnityWebRequest.Get("https://api.mdmc.moe/v3/sheets/" + hash + "/scores?limit=99&order=desc&page=1&format=md");
         request.timeout = 15;
-        request.SetRequestHeader("User-Agent", "Minkyu/0.3.6");
+        request.SetRequestHeader("User-Agent", "Minkyu/0.3.9");
         request.SendWebRequest();
     }
 

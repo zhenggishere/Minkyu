@@ -6,9 +6,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>app.minkyu.manager</ApplicationId>
-    <ApplicationVersion>35</ApplicationVersion>
-    <ApplicationDisplayVersion Condition="'$(MinkyuDebugPatch)' == 'true'">0.3.8-debug-fix</ApplicationDisplayVersion>
-    <ApplicationDisplayVersion Condition="'$(MinkyuDebugPatch)' != 'true'">0.3.8-publish</ApplicationDisplayVersion>
+    <ApplicationVersion>36</ApplicationVersion>
+    <ApplicationDisplayVersion Condition="'$(MinkyuDebugPatch)' == 'true'">0.3.9-debug-fix</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion Condition="'$(MinkyuDebugPatch)' != 'true'">0.3.9-publish</ApplicationDisplayVersion>
     <DefineConstants Condition="'$(MinkyuDebugPatch)' == 'true'">$(DefineConstants);MINKYU_DEBUG_PATCH</DefineConstants>
     <PublishTrimmed Condition="'$(Configuration)' != 'Release'">false</PublishTrimmed>
     <RuntimeIdentifier>android-arm64</RuntimeIdentifier>

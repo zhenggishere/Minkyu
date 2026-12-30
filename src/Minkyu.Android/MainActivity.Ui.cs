@@ -24,6 +24,8 @@ public sealed partial class MainActivity
 {
     private LinearLayout page = null!, body = null!;
     private TextView status = null!, summary = null!;
+    private LinearLayout? syncBanner;
+    private TextView? syncBannerText;
     private SongAdapter? songAdapter;
     private readonly Dictionary<string, Bitmap> artwork = new();
     private readonly Queue<string> artworkOrder = new();
@@ -68,6 +70,8 @@ public sealed partial class MainActivity
     private void Render()
     {
         songAdapter = null;
+        syncBanner = null;
+        syncBannerText = null;
         page = new LinearLayout(this)
         {
             Orientation = Orientation.Vertical
@@ -229,6 +233,19 @@ public sealed partial class MainActivity
         import.Click += (_, _) => Pick(41, true);
         content.AddView(import, new FrameLayout.LayoutParams(-2, D(56), GravityFlags.Bottom | GravityFlags.Right) { RightMargin = D(16), BottomMargin = D(16) });
         page.AddView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        syncBanner = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal,
+            Visibility = ViewStates.Gone
+        };
+        syncBanner.SetGravity(GravityFlags.CenterVertical);
+        syncBanner.SetPadding(D(16), D(10), D(16), D(10));
+        syncBanner.SetBackgroundColor(ThemeColor(Resource.Attribute.colorSecondaryContainer));
+        syncBannerText = Text("", 13);
+        syncBannerText.SetTextColor(ThemeColor(Resource.Attribute.colorOnSecondaryContainer));
+        syncBanner.AddView(syncBannerText, new LinearLayout.LayoutParams(0, -2, 1));
+        page.AddView(syncBanner, new LinearLayout.LayoutParams(-1, -2));
+
         var footer = new LinearLayout(this)
         {
             Orientation = Orientation.Horizontal
@@ -245,6 +262,33 @@ public sealed partial class MainActivity
         footer.AddView(launch);
         page.AddView(footer);
         RefreshSongs();
+        UpdateSyncBanner();
+    }
+
+    private void UpdateSyncBanner()
+    {
+        if (syncBanner == null || syncBannerText == null)
+            return;
+        var current = store.Read();
+        var diff = store.GetPendingSyncDiff(current);
+        if (!diff.HasChanges)
+        {
+            syncBanner.Visibility = ViewStates.Gone;
+            return;
+        }
+
+        string message;
+        if (diff.AddedCount > 0 && diff.RemovedCount > 0)
+            message = $"Library updated (+{diff.AddedCount} added, {diff.RemovedCount} removed) — tap Play to sync with Muse Dash.";
+        else if (diff.AddedCount > 0)
+            message = $"{diff.AddedCount} new song{(diff.AddedCount == 1 ? "" : "s")} not in Muse Dash yet — tap Play to sync.";
+        else if (current.Count == 0)
+            message = "Library cleared — tap Play to update Muse Dash.";
+        else
+            message = $"{diff.RemovedCount} removed song{(diff.RemovedCount == 1 ? "" : "s")} pending — tap Play to sync with Muse Dash.";
+
+        syncBannerText.Text = message;
+        syncBanner.Visibility = ViewStates.Visible;
     }
 
     private void RefreshSongs()
@@ -389,7 +433,7 @@ public sealed partial class MainActivity
             ToggleDiagnosticLogging);
         Setting("Share bug report file", "Export sanitized MelonLoader & game logs (.txt) to send with screenshots/GIFs", ShareBugReport);
         Setting("Copy crash log", "Copy sanitized diagnostics to clipboard", CopyCrashLog);
-        var ver = PackageManager?.GetPackageInfo(PackageName!, 0)?.VersionName ?? "0.3.4";
+        var ver = PackageManager?.GetPackageInfo(PackageName!, 0)?.VersionName ?? "0.3.9";
         Setting("About", "Version " + ver, () => new MaterialAlertDialogBuilder(this).SetTitle("Minkyu")!.SetMessage("Version " + ver + " (Multi-version: 6.9.0, 6.10.0 & future builds)")!.SetPositiveButton("Close", (_, _) =>
         {
         })!.Show());

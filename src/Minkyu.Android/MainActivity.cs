@@ -45,6 +45,13 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
         Render();
     }
 
+    protected override void OnResume()
+    {
+        base.OnResume();
+        if (!setup && !settings && !mdmc && !busy)
+            UpdateSyncBanner();
+    }
+
     protected override void OnDestroy()
     {
         CancelMdmcSearch();
@@ -235,6 +242,39 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
 
     private void Launch()
     {
+        if (busy)
+            return;
+        var launchCheck = PackageManager!.GetLaunchIntentForPackage(LibraryStore.GamePackage);
+        if (launchCheck == null)
+        {
+            setup = true;
+            SetSetupStep(0);
+            notice = "Set up Muse Dash to play your songs.";
+            Render();
+            return;
+        }
+
+        var currentItems = store.Read();
+        if (currentItems.Count == 0)
+        {
+            new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(this)!
+                .SetTitle("Library is empty")!
+                .SetMessage(
+                    "Your Minkyu library has 0 songs.\n\n" +
+                    "Syncing an empty library will remove custom songs previously synced from Minkyu inside Muse Dash.\n\n" +
+                    "If you reinstalled Minkyu and want to keep existing songs in the game, choose \"Open without syncing\".")!
+                .SetNegativeButton("Cancel", (_, _) => { })!
+                .SetNeutralButton("Clear synced songs", (_, _) => LaunchGame(syncCatalog: true))!
+                .SetPositiveButton("Open without syncing", (_, _) => LaunchGame(syncCatalog: false))!
+                .Show();
+            return;
+        }
+
+        LaunchGame(syncCatalog: true);
+    }
+
+    private void LaunchGame(bool syncCatalog)
+    {
         try
         {
             var intent = PackageManager!.GetLaunchIntentForPackage(LibraryStore.GamePackage);
@@ -247,27 +287,45 @@ public sealed partial class MainActivity : AndroidX.AppCompat.App.AppCompatActiv
                 return;
             }
 
-            var session = store.CreateCatalog(out var items);
-            var catalog = Uri.Parse($"content://{LibraryStore.Authority}/catalog")!;
-            intent.PutExtra("minkyu.catalog", catalog.ToString());
-            intent.PutExtra("minkyu.session", session);
             intent.PutExtra("minkyu.diag_log", DiagnosticLoggingEnabled ? "1" : "0");
-            var clip = ClipData.NewRawUri("Minkyu library", catalog)!;
-            foreach (var item in items)
-                clip.AddItem(new ClipData.Item(Uri.Parse($"content://{LibraryStore.Authority}/chart/{item.Id}")));
+            ClipData? clip = null;
+            var syncedCount = 0;
+
+            if (syncCatalog)
+            {
+                var session = store.CreateCatalog(out var items);
+                syncedCount = items.Count;
+                var catalog = Uri.Parse($"content://{LibraryStore.Authority}/catalog")!;
+                intent.PutExtra("minkyu.catalog", catalog.ToString());
+                intent.PutExtra("minkyu.session", session);
+                clip = ClipData.NewRawUri("Minkyu library", catalog)!;
+                foreach (var item in items)
+                    clip.AddItem(new ClipData.Item(Uri.Parse($"content://{LibraryStore.Authority}/chart/{item.Id}")));
+            }
+
             if (File.Exists(store.ExpansionPath) && File.Exists(store.ExpansionHashPath))
             {
                 var uri = Uri.Parse($"content://{LibraryStore.Authority}/expansion")!;
-                clip.AddItem(new ClipData.Item(uri));
+                if (clip == null)
+                    clip = ClipData.NewRawUri("Minkyu expansion", uri)!;
+                else
+                    clip.AddItem(new ClipData.Item(uri));
                 intent.PutExtra("minkyu.expansion", uri.ToString());
                 intent.PutExtra("minkyu.expansion.sha256", File.ReadAllText(store.ExpansionHashPath).Trim());
             }
 
-            intent.ClipData = clip;
-            intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
-            for (var i = 0; i < clip.ItemCount; i++)
-                GrantUriPermission(LibraryStore.GamePackage, clip.GetItemAt(i)!.Uri!, ActivityFlags.GrantReadUriPermission);
-            Log($"Launching with {items.Count} songs");
+            if (clip != null)
+            {
+                intent.ClipData = clip;
+                intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+                for (var i = 0; i < clip.ItemCount; i++)
+                    GrantUriPermission(LibraryStore.GamePackage, clip.GetItemAt(i)!.Uri!, ActivityFlags.GrantReadUriPermission);
+            }
+
+            intent.AddFlags(ActivityFlags.NewTask);
+            Log(syncCatalog ? $"Launching with {syncedCount} songs" : "Launching without catalog sync (preserving existing game songs)");
+            if (syncCatalog)
+                UpdateSyncBanner();
             StartActivity(intent);
         }
         catch (Exception ex)
